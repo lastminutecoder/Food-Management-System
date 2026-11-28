@@ -1,0 +1,216 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated operator, coordinator, or staff member account with RBAC role assignment.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": {
+          "type": "string",
+          "enum": ["Super Admin", "Admin", "Event Manager", "Counter Operator", "Volunteer", "Staff", "Cleaner"]
+        },
+        "assignedCounterId": { "type": "string", "maxLength": 128 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "isActive", "createdAt"]
+    },
+    "Counter": {
+      "title": "Counter",
+      "description": "Physical food distribution counter with assigned operator and real-time counters.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "code": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "location": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "operatorUid": { "type": "string", "maxLength": 128 },
+        "operatorName": { "type": "string", "maxLength": 120 },
+        "allocatedMeals": { "type": "integer" },
+        "servedCount": { "type": "integer" },
+        "duplicateAttempts": { "type": "integer" },
+        "status": { "type": "string", "enum": ["Active", "Paused", "Closed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "code", "location", "allocatedMeals", "servedCount", "duplicateAttempts", "status", "createdAt"]
+    },
+    "FoodToken": {
+      "title": "FoodToken",
+      "description": "Single-use meal token issued to a participant, judge, guest, volunteer, staff, or cleaner.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tokenNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "qrCode": { "type": "string", "minLength": 6, "maxLength": 128 },
+        "registrationId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": {
+          "type": "string",
+          "enum": ["Participant", "Judge", "Guest", "Volunteer", "Staff", "Cleaner"]
+        },
+        "subCategory": { "type": "string", "maxLength": 64 },
+        "institution": { "type": "string", "maxLength": 150 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "email": { "type": "string", "maxLength": 200 },
+        "designation": { "type": "string", "maxLength": 120 },
+        "expectedAttendance": { "type": "integer" },
+        "assignedCounterId": { "type": "string", "maxLength": 128 },
+        "responsibility": { "type": "string", "maxLength": 200 },
+        "importBatchId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["Pending", "Collected", "Cancelled"] },
+        "collectedAt": { "type": "string", "format": "date-time" },
+        "collectedCounterId": { "type": "string", "maxLength": 128 },
+        "collectedCounterName": { "type": "string", "maxLength": 120 },
+        "collectedByUid": { "type": "string", "maxLength": 128 },
+        "collectedByName": { "type": "string", "maxLength": 120 },
+        "verificationMode": { "type": "string", "enum": ["QR_SCAN", "NAME_AUTO_VERIFY"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tokenNumber", "registrationId", "fullName", "category", "status", "createdAt"]
+    },
+    "FoodCollection": {
+      "title": "FoodCollection",
+      "description": "Immutable record of verified single-use food collection event.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tokenId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tokenNumber": { "type": "string", "minLength": 3, "maxLength": 40 },
+        "qrCode": { "type": "string", "minLength": 6, "maxLength": 128 },
+        "personName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": {
+          "type": "string",
+          "enum": ["Participant", "Judge", "Guest", "Volunteer", "Staff", "Cleaner"]
+        },
+        "counterId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "counterName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "operatorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "operatorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "verificationMode": { "type": "string", "enum": ["QR_SCAN", "NAME_AUTO_VERIFY"] },
+        "collectedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "tokenId", "tokenNumber", "personName", "category", "counterId", "counterName", "operatorUid", "operatorName", "verificationMode", "collectedAt"]
+    },
+    "GuestQuota": {
+      "title": "GuestQuota",
+      "description": "Special guest tier planning metrics (VIP, Special, Chief Guest).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "guestTier": { "type": "string", "enum": ["Chief Guest", "VIP Guest", "Special Guest"] },
+        "minExpected": { "type": "integer" },
+        "maxExpected": { "type": "integer" },
+        "actualAttendance": { "type": "integer" },
+        "foodServed": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "guestTier", "minExpected", "maxExpected", "actualAttendance", "foodServed"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable forensic log for logins, logouts, QR scans, duplicate attempts, and collections.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventType": {
+          "type": "string",
+          "enum": ["LOGIN", "LOGOUT", "QR_SCAN_SUCCESS", "DUPLICATE_ATTEMPT", "INVALID_QR", "JUDGE_AUTO_VERIFY", "GUEST_AUTO_VERIFY", "BULK_IMPORT", "BULK_ROLLBACK", "TOKEN_CREATED", "TOKEN_CANCELLED", "SETTINGS_UPDATED"]
+        },
+        "severity": { "type": "string", "enum": ["INFO", "SUCCESS", "WARNING", "CRITICAL"] },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorRole": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "counterId": { "type": "string", "maxLength": 128 },
+        "counterName": { "type": "string", "maxLength": 120 },
+        "tokenNumber": { "type": "string", "maxLength": 40 },
+        "qrCode": { "type": "string", "maxLength": 128 },
+        "targetName": { "type": "string", "maxLength": 120 },
+        "details": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "ipAddress": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "eventType", "severity", "actorUid", "actorName", "actorRole", "details", "ipAddress", "createdAt"]
+    },
+    "SystemSettings": {
+      "title": "SystemSettings",
+      "description": "Global fest configuration, custom event branding, and category food quotas.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "eventName": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "eventSubtitle": { "type": "string", "maxLength": 100 },
+        "eventDate": { "type": "string", "maxLength": 32 },
+        "eventLogoUrl": { "type": "string", "maxLength": 250000 },
+        "strictDuplicateLock": { "type": "boolean" },
+        "allowJudgeAutoVerify": { "type": "boolean" },
+        "allowGuestAutoVerify": { "type": "boolean" },
+        "staffAllocationQuota": { "type": "integer" },
+        "cleanerAllocationQuota": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "eventName", "strictDuplicateLock", "allowJudgeAutoVerify", "allowGuestAutoVerify", "staffAllocationQuota", "cleanerAllocationQuota"]
+    },
+    "BulkImportBatch": {
+      "title": "BulkImportBatch",
+      "description": "Bulk CSV/Excel import batch metadata for import history and rollback tracking.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "sourceType": { "type": "string", "enum": ["CSV", "XLSX", "PASTE"] },
+        "uploadedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uploadedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "totalRecords": { "type": "integer" },
+        "successfulCount": { "type": "integer" },
+        "failedCount": { "type": "integer" },
+        "duplicateCount": { "type": "integer" },
+        "status": { "type": "string", "enum": ["Active", "Rolled Back"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "rolledBackAt": { "type": "string", "format": "date-time" },
+        "rolledBackByUid": { "type": "string", "maxLength": 128 },
+        "rolledBackByName": { "type": "string", "maxLength": 120 }
+      },
+      "required": ["id", "fileName", "sourceType", "uploadedByUid", "uploadedByName", "totalRecords", "successfulCount", "failedCount", "duplicateCount", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles with PII isolation and RBAC role assignments."
+    },
+    "/counters/{counterId}": {
+      "schema": { "$ref": "#/entities/Counter" },
+      "description": "Meal distribution counters and live telemetry."
+    },
+    "/tokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/FoodToken" },
+      "description": "Master food tokens for participants, judges, guests, volunteers, staff, and cleaners."
+    },
+    "/collections/{collectionId}": {
+      "schema": { "$ref": "#/entities/FoodCollection" },
+      "description": "Append-only food collection ledger."
+    },
+    "/guestQuotas/{quotaId}": {
+      "schema": { "$ref": "#/entities/GuestQuota" },
+      "description": "Special/VIP/Chief guest expected vs actual attendance tracking."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only security audit trail."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SystemSettings" },
+      "description": "System-wide configuration settings."
+    },
+    "/importBatches/{batchId}": {
+      "schema": { "$ref": "#/entities/BulkImportBatch" },
+      "description": "Bulk upload history and rollback status records."
+    }
+  }
+}

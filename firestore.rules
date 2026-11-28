@@ -1,0 +1,441 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default-Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Helpers
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrappedSuperAdmin() {
+      return isVerified() && request.auth.token.email == '0802510405101022@baust.edu.bd';
+    }
+
+    function userDocExists() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function getUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function isAdmin() {
+      return isBootstrappedSuperAdmin() || (
+        isVerified() &&
+        userDocExists() &&
+        getUserRole() in ['Super Admin', 'Admin']
+      );
+    }
+
+    function isManagerOrAdmin() {
+      return isAdmin() || (
+        isVerified() &&
+        userDocExists() &&
+        getUserRole() in ['Event Manager']
+      );
+    }
+
+    function isCounterOperatorOrAbove() {
+      return isManagerOrAdmin() || (
+        isVerified() &&
+        userDocExists() &&
+        getUserRole() == 'Counter Operator'
+      );
+    }
+
+    function isOperatorOrAbove() {
+      return isManagerOrAdmin() || (
+        isVerified() &&
+        userDocExists() &&
+        getUserRole() in ['Counter Operator', 'Volunteer']
+      );
+    }
+
+    function isAuthenticatedFestUser() {
+      return isOperatorOrAbove() || (
+        isVerified() &&
+        userDocExists() &&
+        getUserRole() in ['Staff', 'Cleaner']
+      );
+    }
+
+    // =========================================================================
+    // Validation Blueprints
+    // =========================================================================
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'isActive', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'assignedCounterId', 'isActive', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        data.role in ['Super Admin', 'Admin', 'Event Manager', 'Counter Operator', 'Volunteer', 'Staff', 'Cleaner'] &&
+        data.isActive is bool &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        (!('assignedCounterId' in data) || (data.assignedCounterId is string && data.assignedCounterId.size() <= 128)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidCounter(data) {
+      return data.keys().hasAll(['id', 'name', 'code', 'location', 'allocatedMeals', 'servedCount', 'duplicateAttempts', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'name', 'code', 'location', 'operatorUid', 'operatorName', 'allocatedMeals', 'servedCount', 'duplicateAttempts', 'status', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.code is string && data.code.size() >= 1 && data.code.size() <= 32 &&
+        data.location is string && data.location.size() >= 1 && data.location.size() <= 150 &&
+        data.allocatedMeals is int && data.allocatedMeals >= 0 &&
+        data.servedCount is int && data.servedCount >= 0 &&
+        data.duplicateAttempts is int && data.duplicateAttempts >= 0 &&
+        data.status in ['Active', 'Paused', 'Closed'] &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        (!('operatorUid' in data) || (data.operatorUid is string && data.operatorUid.size() <= 128)) &&
+        (!('operatorName' in data) || (data.operatorName is string && data.operatorName.size() <= 120)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidFoodToken(data) {
+      return data.keys().hasAll(['id', 'tokenNumber', 'registrationId', 'fullName', 'category', 'status', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'tokenNumber', 'qrCode', 'registrationId', 'fullName', 'category',
+          'subCategory', 'institution', 'phone', 'email', 'designation', 'expectedAttendance',
+          'assignedCounterId', 'responsibility', 'importBatchId', 'status', 'collectedAt',
+          'collectedCounterId', 'collectedCounterName', 'collectedByUid',
+          'collectedByName', 'verificationMode', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.tokenNumber is string && data.tokenNumber.size() >= 3 && data.tokenNumber.size() <= 40 &&
+        data.registrationId is string && data.registrationId.size() >= 1 && data.registrationId.size() <= 64 &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 120 &&
+        data.category in ['Participant', 'Judge', 'Guest', 'Volunteer', 'Staff', 'Cleaner'] &&
+        (
+          (data.category in ['Judge', 'Guest'] && !('qrCode' in data)) ||
+          (!(data.category in ['Judge', 'Guest']) && 'qrCode' in data && data.qrCode is string && data.qrCode.size() >= 6 && data.qrCode.size() <= 128)
+        ) &&
+        data.status in ['Pending', 'Collected', 'Cancelled'] &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        (!('subCategory' in data) || (data.subCategory is string && data.subCategory.size() <= 64)) &&
+        (!('institution' in data) || (data.institution is string && data.institution.size() <= 150)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 32)) &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 200)) &&
+        (!('designation' in data) || (data.designation is string && data.designation.size() <= 120)) &&
+        (!('expectedAttendance' in data) || (data.expectedAttendance is int && data.expectedAttendance >= 1 && data.expectedAttendance <= 100)) &&
+        (!('assignedCounterId' in data) || (data.assignedCounterId is string && data.assignedCounterId.size() <= 128)) &&
+        (!('responsibility' in data) || (data.responsibility is string && data.responsibility.size() <= 200)) &&
+        (!('importBatchId' in data) || isValidId(data.importBatchId)) &&
+        (!('collectedAt' in data) || (data.collectedAt is string && data.collectedAt.size() <= 64)) &&
+        (!('collectedCounterId' in data) || (data.collectedCounterId is string && data.collectedCounterId.size() <= 128)) &&
+        (!('collectedCounterName' in data) || (data.collectedCounterName is string && data.collectedCounterName.size() <= 120)) &&
+        (!('collectedByUid' in data) || (data.collectedByUid is string && data.collectedByUid.size() <= 128)) &&
+        (!('collectedByName' in data) || (data.collectedByName is string && data.collectedByName.size() <= 120)) &&
+        (!('verificationMode' in data) || data.verificationMode in ['QR_SCAN', 'NAME_AUTO_VERIFY']) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidImportBatch(data) {
+      return data.keys().hasAll([
+          'id', 'fileName', 'sourceType', 'uploadedByUid', 'uploadedByName',
+          'totalRecords', 'successfulCount', 'failedCount', 'duplicateCount',
+          'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'fileName', 'sourceType', 'uploadedByUid', 'uploadedByName',
+          'totalRecords', 'successfulCount', 'failedCount', 'duplicateCount',
+          'status', 'createdAt', 'rolledBackAt', 'rolledBackByUid', 'rolledBackByName'
+        ]) &&
+        isValidId(data.id) &&
+        data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200 &&
+        data.sourceType in ['CSV', 'XLSX', 'PASTE'] &&
+        data.uploadedByUid == request.auth.uid &&
+        data.uploadedByName is string && data.uploadedByName.size() >= 1 && data.uploadedByName.size() <= 120 &&
+        data.totalRecords is int && data.totalRecords >= 0 &&
+        data.successfulCount is int && data.successfulCount >= 0 &&
+        data.failedCount is int && data.failedCount >= 0 &&
+        data.duplicateCount is int && data.duplicateCount >= 0 &&
+        data.status in ['Active', 'Rolled Back'] &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        (!('rolledBackAt' in data) || (data.rolledBackAt is string && data.rolledBackAt.size() <= 64)) &&
+        (!('rolledBackByUid' in data) || (data.rolledBackByUid is string && data.rolledBackByUid.size() <= 128)) &&
+        (!('rolledBackByName' in data) || (data.rolledBackByName is string && data.rolledBackByName.size() <= 120));
+    }
+
+    function isValidFoodCollection(data) {
+      return data.keys().hasAll([
+          'id', 'tokenId', 'tokenNumber', 'personName', 'category',
+          'counterId', 'counterName', 'operatorUid', 'operatorName',
+          'verificationMode', 'collectedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'tokenId', 'tokenNumber', 'qrCode', 'personName', 'category',
+          'counterId', 'counterName', 'operatorUid', 'operatorName',
+          'verificationMode', 'collectedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.tokenId) &&
+        data.tokenNumber is string && data.tokenNumber.size() >= 3 && data.tokenNumber.size() <= 40 &&
+        data.personName is string && data.personName.size() >= 1 && data.personName.size() <= 120 &&
+        data.category in ['Participant', 'Judge', 'Guest', 'Volunteer', 'Staff', 'Cleaner'] &&
+        (
+          (data.category in ['Judge', 'Guest'] && !('qrCode' in data)) ||
+          (!(data.category in ['Judge', 'Guest']) && 'qrCode' in data && data.qrCode is string && data.qrCode.size() >= 6 && data.qrCode.size() <= 128)
+        ) &&
+        isValidId(data.counterId) &&
+        data.counterName is string && data.counterName.size() >= 1 && data.counterName.size() <= 120 &&
+        data.operatorUid == request.auth.uid &&
+        data.operatorName is string && data.operatorName.size() >= 1 && data.operatorName.size() <= 120 &&
+        data.verificationMode in ['QR_SCAN', 'NAME_AUTO_VERIFY'] &&
+        data.collectedAt is string && data.collectedAt.size() <= 64;
+    }
+
+    function isValidGuestQuota(data) {
+      return data.keys().hasAll(['id', 'guestTier', 'minExpected', 'maxExpected', 'actualAttendance', 'foodServed']) &&
+        data.keys().hasOnly(['id', 'guestTier', 'minExpected', 'maxExpected', 'actualAttendance', 'foodServed', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.guestTier in ['Chief Guest', 'VIP Guest', 'Special Guest'] &&
+        data.minExpected is int && data.minExpected >= 0 &&
+        data.maxExpected is int && data.maxExpected >= data.minExpected &&
+        data.actualAttendance is int && data.actualAttendance >= 0 &&
+        data.foodServed is int && data.foodServed >= 0 &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'eventType', 'severity', 'actorUid', 'actorName', 'actorRole', 'details', 'ipAddress', 'createdAt']) &&
+        data.keys().hasOnly([
+          'id', 'eventType', 'severity', 'actorUid', 'actorName', 'actorRole',
+          'counterId', 'counterName', 'tokenNumber', 'qrCode', 'targetName',
+          'details', 'ipAddress', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.eventType in [
+          'LOGIN', 'LOGOUT', 'QR_SCAN_SUCCESS', 'DUPLICATE_ATTEMPT', 'INVALID_QR',
+          'JUDGE_AUTO_VERIFY', 'GUEST_AUTO_VERIFY', 'BULK_IMPORT', 'BULK_ROLLBACK',
+          'TOKEN_CREATED', 'TOKEN_CANCELLED', 'SETTINGS_UPDATED'
+        ] &&
+        data.severity in ['INFO', 'SUCCESS', 'WARNING', 'CRITICAL'] &&
+        data.actorUid == request.auth.uid &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 120 &&
+        data.actorRole is string && data.actorRole.size() >= 1 && data.actorRole.size() <= 64 &&
+        data.details is string && data.details.size() >= 1 && data.details.size() <= 500 &&
+        data.ipAddress is string && data.ipAddress.size() >= 1 && data.ipAddress.size() <= 64 &&
+        data.createdAt is string && data.createdAt.size() <= 64 &&
+        (!('counterId' in data) || (data.counterId is string && data.counterId.size() <= 128)) &&
+        (!('counterName' in data) || (data.counterName is string && data.counterName.size() <= 120)) &&
+        (!('tokenNumber' in data) || (data.tokenNumber is string && data.tokenNumber.size() <= 40)) &&
+        (!('qrCode' in data) || (data.qrCode is string && data.qrCode.size() <= 128)) &&
+        (!('targetName' in data) || (data.targetName is string && data.targetName.size() <= 120));
+    }
+
+    function isValidSystemSettings(data) {
+      return data.keys().hasAll([
+          'id', 'eventName', 'strictDuplicateLock', 'allowJudgeAutoVerify',
+          'allowGuestAutoVerify', 'staffAllocationQuota', 'cleanerAllocationQuota'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'eventName', 'eventSubtitle', 'eventDate', 'eventLogoUrl', 'strictDuplicateLock',
+          'allowJudgeAutoVerify', 'allowGuestAutoVerify',
+          'staffAllocationQuota', 'cleanerAllocationQuota', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        data.eventName is string && data.eventName.size() >= 1 && data.eventName.size() <= 150 &&
+        data.strictDuplicateLock is bool &&
+        data.allowJudgeAutoVerify is bool &&
+        data.allowGuestAutoVerify is bool &&
+        data.staffAllocationQuota is int && data.staffAllocationQuota >= 0 &&
+        data.cleanerAllocationQuota is int && data.cleanerAllocationQuota >= 0 &&
+        (!('eventSubtitle' in data) || (data.eventSubtitle is string && data.eventSubtitle.size() <= 100)) &&
+        (!('eventDate' in data) || (data.eventDate is string && data.eventDate.size() <= 32)) &&
+        (!('eventLogoUrl' in data) || (data.eventLogoUrl is string && data.eventLogoUrl.size() <= 250000)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    // =========================================================================
+    // Collection Match Rules
+    // =========================================================================
+
+    // Users (PII Isolation: owner or Admin only)
+    match /users/{uid} {
+      allow get: if isValidId(uid) && isVerified() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isVerified() && isValidUserProfile(incoming()) && (
+        isAdmin() || (
+          request.auth.uid == uid &&
+          incoming().uid == request.auth.uid &&
+          (
+            (isBootstrappedSuperAdmin() && incoming().role == 'Super Admin') ||
+            (!isBootstrappedSuperAdmin() && incoming().role == 'Counter Operator')
+          )
+        )
+      );
+      allow update: if isValidId(uid) && isVerified() && isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() || (
+            request.auth.uid == uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // Counters
+    match /counters/{counterId} {
+      allow get: if isValidId(counterId) && isAuthenticatedFestUser();
+      allow list: if isAuthenticatedFestUser();
+      allow create: if isValidId(counterId) && isManagerOrAdmin() && isValidCounter(incoming()) && incoming().id == counterId;
+      allow update: if isValidId(counterId) && isValidCounter(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt && (
+          isManagerOrAdmin() || (
+            isOperatorOrAbove() &&
+            incoming().servedCount <= incoming().allocatedMeals &&
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['servedCount', 'duplicateAttempts', 'updatedAt']) ||
+              (
+                existing().status == 'Active' &&
+                existing().servedCount < existing().allocatedMeals &&
+                incoming().servedCount == existing().servedCount + 1 &&
+                incoming().servedCount >= existing().allocatedMeals &&
+                incoming().status == 'Paused' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['servedCount', 'status', 'updatedAt'])
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(counterId) && isAdmin();
+    }
+
+    // Food Tokens (Single-Use Terminal State Lock & QR-Free Judge/Guest Enforcement)
+    match /tokens/{tokenId} {
+      allow get: if isValidId(tokenId) && isAuthenticatedFestUser();
+      allow list: if isAuthenticatedFestUser();
+      allow create: if isValidId(tokenId) && isValidFoodToken(incoming()) && incoming().id == tokenId && (
+        isManagerOrAdmin() || (
+          isCounterOperatorOrAbove() &&
+          incoming().category in ['Judge', 'Guest'] &&
+          incoming().status == 'Pending'
+        )
+      );
+      allow update: if isValidId(tokenId) && isValidFoodToken(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().tokenNumber == existing().tokenNumber &&
+        (
+          (!('qrCode' in existing()) && !('qrCode' in incoming())) ||
+          ('qrCode' in existing() && 'qrCode' in incoming() && incoming().qrCode == existing().qrCode)
+        ) &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() || (
+            isOperatorOrAbove() &&
+            existing().status == 'Pending' &&
+            incoming().status == 'Collected' &&
+            incoming().collectedByUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'collectedAt', 'collectedCounterId', 'collectedCounterName',
+              'collectedByUid', 'collectedByName', 'verificationMode', 'updatedAt'
+            ])
+          ) || (
+            isManagerOrAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'institution', 'phone', 'designation', 'expectedAttendance',
+              'assignedCounterId', 'responsibility', 'status', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(tokenId) && isAdmin();
+    }
+
+    // Bulk Import Batches (History & Rollback Tracking)
+    match /importBatches/{batchId} {
+      allow get: if isValidId(batchId) && isManagerOrAdmin();
+      allow list: if isManagerOrAdmin();
+      allow create: if isValidId(batchId) && isAdmin() &&
+        isValidImportBatch(incoming()) &&
+        incoming().id == batchId &&
+        incoming().status == 'Active';
+      allow update: if isValidId(batchId) && isAdmin() &&
+        isValidImportBatch(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().uploadedByUid == existing().uploadedByUid &&
+        existing().status == 'Active' &&
+        incoming().status == 'Rolled Back' &&
+        incoming().rolledBackByUid == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'rolledBackAt', 'rolledBackByUid', 'rolledBackByName'
+        ]);
+      allow delete: if false;
+    }
+
+    // Food Collections Ledger (Append-Only)
+    match /collections/{collectionId} {
+      allow get: if isValidId(collectionId) && isAuthenticatedFestUser();
+      allow list: if isAuthenticatedFestUser();
+      allow create: if isValidId(collectionId) && isOperatorOrAbove() &&
+        isValidFoodCollection(incoming()) && incoming().id == collectionId;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // Guest Quotas
+    match /guestQuotas/{quotaId} {
+      allow get: if isValidId(quotaId) && isAuthenticatedFestUser();
+      allow list: if isAuthenticatedFestUser();
+      allow create: if isValidId(quotaId) && isManagerOrAdmin() && isValidGuestQuota(incoming()) && incoming().id == quotaId;
+      allow update: if isValidId(quotaId) && isValidGuestQuota(incoming()) &&
+        incoming().id == existing().id && (
+          isManagerOrAdmin() || (
+            isOperatorOrAbove() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['actualAttendance', 'foodServed', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(quotaId) && isAdmin();
+    }
+
+    // Audit Logs (Append-Only Immutable Trail)
+    match /auditLogs/{logId} {
+      allow get: if isValidId(logId) && isManagerOrAdmin();
+      allow list: if isManagerOrAdmin();
+      allow create: if isValidId(logId) && isAuthenticatedFestUser() &&
+        isValidAuditLog(incoming()) && incoming().id == logId;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // System Settings
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && isAuthenticatedFestUser();
+      allow list: if isAuthenticatedFestUser();
+      allow create: if isValidId(settingId) && isAdmin() && isValidSystemSettings(incoming()) && incoming().id == settingId;
+      allow update: if isValidId(settingId) && isValidSystemSettings(incoming()) &&
+        incoming().id == existing().id && (
+          isAdmin() || (
+            isManagerOrAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'eventName', 'eventSubtitle', 'eventDate', 'eventLogoUrl', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if false;
+    }
+  }
+}

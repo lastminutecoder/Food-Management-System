@@ -1,0 +1,6 @@
+{
+  "name": "BAUST National CSE Fest 2027 - Food Management System",
+  "description": "Production-grade food distribution, QR token verification, duplicate prevention, multi-counter telemetry, and audit reporting system for BAUST National CSE Fest 2027.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
