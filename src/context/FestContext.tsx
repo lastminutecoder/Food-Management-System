@@ -1,10 +1,20 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  createUserWithEmailAndPassword,
+  onAuthStateChanged,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  User,
+} from 'firebase/auth';
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
   onSnapshot,
   orderBy,
@@ -16,6 +26,7 @@ import {
 } from 'firebase/firestore';
 import {
   auth,
+  createStaffAuthUser,
   db,
   googleProvider,
   handleFirestoreError,
@@ -31,18 +42,21 @@ import {
   SEED_TOKENS,
 } from '../data/seedData';
 import {
+  ALL_USER_ROLES,
   AppNotification,
   AppPage,
   AuditLog,
+  AuthorizedUserInvite,
   BulkImportBatch,
   Counter,
   FoodCollection,
   FoodToken,
   GuestQuota,
+  normalizeUserRole,
   requiresQrCode,
   ROLE_PERMISSIONS,
   SystemSettings,
-  TokenCategory,
+  toFirestoreRole,
   TokenStatus,
   UserProfile,
   UserRole,
@@ -69,13 +83,18 @@ import {
 import {
   getEffectiveEventName,
   loadBrandingCache,
-  loadCachedAuthStatus,
   loadCachedOperatorSession,
   saveBrandingCache,
-  saveCachedAuthStatus,
   saveCachedOperatorSession,
   syncDocumentBranding,
 } from '../utils/eventBranding';
+import {
+  isValidEmail,
+  mapFirebaseAuthError,
+  normalizeEmail,
+  sha256Hex,
+  validateSuperAdminSetupForm,
+} from '../utils/authUtils';
 
 const STORAGE_KEY = 'baust_cse_fest_2027_state_v3';
 
@@ -106,48 +125,16 @@ interface PersistedDemoState {
   settings: SystemSettings;
 }
 
-export interface AuthRoleStatus {
-  role: UserRole;
-  configured: boolean;
-  source: 'env' | 'claimed' | 'unset';
-}
-
-export interface AuthBootstrapStatus {
-  needsBootstrap: boolean;
-  roles: AuthRoleStatus[];
-  emailConfigured?: boolean;
-}
-
-export interface AdminRoleCredentialRow {
-  role: UserRole;
-  displayName: string;
-  loginId: string;
-  recoveryEmail?: string;
-  configured: boolean;
-  source: 'env' | 'claimed' | 'unset';
-  updatedAt?: string;
-}
-
-export interface AdminOperatorAccountRow {
-  accountId: string;
-  role: UserRole;
-  displayName: string;
-  loginId: string;
-  recoveryEmail?: string;
-  assignedCounterId?: string;
-  createdAt: string;
-  updatedAt: string;
-}
+const ACCESS_DENIED_UNREGISTERED =
+  'Access Denied: Your email is not registered in the system. Please contact the Super Admin.';
 
 interface FestContextValue {
   currentUser: UserProfile | null;
   authLoading: boolean;
   isFirebaseMode: boolean;
-  hasCredentialSession: boolean;
-  authStatus: AuthBootstrapStatus | null;
-  refreshAuthStatus: () => Promise<void>;
-  pendingResetToken: string | null;
-  clearPendingResetToken: () => void;
+  superAdminExists: boolean | null;
+  superAdminCheckError: string | null;
+  refreshSuperAdminStatus: () => Promise<void>;
   activePage: AppPage;
   setActivePage: (page: AppPage) => void;
   activeCounterId: string;
@@ -162,73 +149,45 @@ interface FestContextValue {
   stats: DashboardStats;
   notifications: AppNotification[];
   dismissNotification: (id: string) => void;
-  loginWithGoogle: () => Promise<void>;
-  loginWithCredentials: (role: UserRole, loginId: string, password: string) => Promise<boolean>;
-  bootstrapSuperAdmin: (params: {
-    loginId: string;
-    password: string;
-    additionalRoles?: Array<{ role: UserRole; loginId: string; password: string }>;
-  }) => Promise<boolean>;
-  unlockCredentialSession: (loginId: string, password: string) => Promise<boolean>;
-  unlockWithFirebaseGoogle: () => Promise<boolean>;
-  fetchRoleCredentials: () => Promise<{
-    credentials: AdminRoleCredentialRow[];
-    accounts: AdminOperatorAccountRow[];
-    emailConfigured: boolean;
-    senderEmail?: string;
-  }>;
-  saveRoleCredential: (params: {
-    role: UserRole;
-    loginId: string;
-    password: string;
-    recoveryEmail?: string;
-  }) => Promise<{ ok: boolean; error?: string; item?: AdminRoleCredentialRow }>;
-  saveRoleRecoveryEmail: (params: {
-    role: UserRole;
-    recoveryEmail: string;
-  }) => Promise<{ ok: boolean; error?: string; item?: AdminRoleCredentialRow }>;
-  createOperatorAccount: (params: {
-    role: UserRole;
-    displayName: string;
-    loginId: string;
-    password: string;
-    recoveryEmail?: string;
-    assignedCounterId?: string;
-  }) => Promise<{ ok: boolean; error?: string; account?: AdminOperatorAccountRow }>;
-  updateOperatorAccount: (params: {
-    accountId: string;
-    role: UserRole;
-    displayName: string;
-    loginId: string;
-    password?: string;
-    recoveryEmail?: string;
-    assignedCounterId?: string;
-  }) => Promise<{ ok: boolean; error?: string; account?: AdminOperatorAccountRow }>;
-  deleteOperatorAccount: (accountId: string) => Promise<{ ok: boolean; error?: string }>;
-  requestAdminPasswordReset: (params: {
-    role: UserRole;
-    loginId?: string;
+  registerSuperAdmin: (params: {
     email: string;
-  }) => Promise<{ ok: boolean; message?: string; error?: string }>;
-  verifyPasswordResetToken: (token: string) => Promise<{
-    ok: boolean;
-    role?: 'Super Admin' | 'Admin';
-    displayName?: string;
-    loginId?: string;
-    expiresAt?: string;
+    password: string;
+    confirmPassword: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  loginWithEmailPassword: (
+    email: string,
+    password: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  loginWithGoogle: () => Promise<{ ok: boolean; error?: string }>;
+  sendPasswordReset: (
+    email: string
+  ) => Promise<{ ok: boolean; message?: string; error?: string }>;
+  fetchStaffDirectory: () => Promise<{
+    users: UserProfile[];
+    invites: AuthorizedUserInvite[];
     error?: string;
   }>;
-  completePasswordReset: (params: {
-    token: string;
-    newPassword: string;
-  }) => Promise<{
-    ok: boolean;
-    role?: 'Super Admin' | 'Admin';
-    loginId?: string;
-    displayName?: string;
-    error?: string;
-  }>;
-  resetAllRoleCredentials: () => Promise<{ ok: boolean; error?: string }>;
+  registerStaffUser: (params: {
+    displayName: string;
+    email: string;
+    role: UserRole;
+    password?: string;
+    assignedCounterId?: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  updateStaffUser: (params: {
+    targetUid?: string;
+    inviteId?: string;
+    email: string;
+    displayName: string;
+    role: UserRole;
+    assignedCounterId?: string;
+    isActive: boolean;
+  }) => Promise<{ ok: boolean; error?: string }>;
+  removeStaffUser: (params: {
+    targetUid?: string;
+    inviteId?: string;
+    email: string;
+  }) => Promise<{ ok: boolean; error?: string }>;
   logout: () => Promise<void>;
   verifyAndCollect: (params: {
     codeOrTokenId: string;
@@ -271,6 +230,7 @@ interface FestContextValue {
   updateSettings: (patch: Partial<SystemSettings>) => Promise<void>;
   resetDemoData: () => void;
   authError: string | null;
+  clearAuthError: () => void;
 }
 
 const FestContext = createContext<FestContextValue | undefined>(undefined);
@@ -315,33 +275,15 @@ export const FestProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const initialSession = useMemo(() => loadCachedOperatorSession(), []);
 
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
-  const [sessionToken, setSessionToken] = useState<string | null>(null);
-  const [currentUser, setCurrentUser] = useState<UserProfile | null>(
-    () => initialSession?.user || null
-  );
-  const [authStatus, setAuthStatus] = useState<AuthBootstrapStatus | null>(() =>
-    loadCachedAuthStatus<AuthBootstrapStatus>()
-  );
-  const [pendingResetToken, setPendingResetToken] = useState<string | null>(() => {
-    if (typeof window === 'undefined') return null;
-    const token = new URLSearchParams(window.location.search).get('resetToken')?.trim() || '';
-    return token.length > 0 ? token : null;
-  });
+  const [currentUser, setCurrentUser] = useState<UserProfile | null>(null);
+  const [superAdminExists, setSuperAdminExists] = useState<boolean | null>(null);
+  const [superAdminCheckError, setSuperAdminCheckError] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
+  const creatingSuperAdminRef = useRef(false);
 
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const url = new URL(window.location.href);
-    if (url.searchParams.has('resetToken')) {
-      url.searchParams.delete('resetToken');
-      const nextUrl = `${url.pathname}${url.search}${url.hash}`;
-      window.history.replaceState(null, '', nextUrl || '/');
-    }
-  }, []);
-
-  const clearPendingResetToken = useCallback(() => {
-    setPendingResetToken(null);
+  const clearAuthError = useCallback(() => {
+    setAuthError(null);
   }, []);
 
   const [tokens, setTokens] = useState<FoodToken[]>(initialDemo.tokens);
@@ -360,9 +302,7 @@ export const FestProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
   const [settings, setSettings] = useState<SystemSettings>(initialDemo.settings);
 
-  const [activePage, setActivePageState] = useState<AppPage>(() =>
-    initialSession?.user ? getDefaultPageForRole(initialSession.user.role) : 'dashboard'
-  );
+  const [activePage, setActivePageState] = useState<AppPage>('dashboard');
   const [activeCounterId, setActiveCounterId] = useState<string>(
     initialSession?.activeCounterId || initialDemo.counters[0]?.id || 'cnt-main-a'
   );
@@ -428,6 +368,30 @@ export const FestProvider: React.FC<{ children: React.ReactNode }> = ({ children
     void testFirestoreConnection();
   }, []);
 
+  const refreshSuperAdminStatus = useCallback(async () => {
+    setSuperAdminCheckError(null);
+    const configRef = doc(db, 'system_config', 'super_admin');
+    try {
+      const snap =
+        typeof navigator === 'undefined' || navigator.onLine
+          ? await getDocFromServer(configRef)
+          : await getDoc(configRef);
+      const data = snap.data() as { initialized?: boolean } | undefined;
+      setSuperAdminExists(snap.exists() && data?.initialized === true);
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : 'Unable to verify Super Admin setup status in Firestore.';
+      setSuperAdminCheckError(msg);
+      setSuperAdminExists((prev) => prev);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshSuperAdminStatus();
+  }, [refreshSuperAdminStatus]);
+
   // Seed Firestore if empty, and clean any legacy military ranks from existing Firestore docs
   const ensureFirestoreSeeded = useCallback(async (profile: UserProfile) => {
     if (profile.role !== 'Super Admin' && profile.role !== 'Admin') return;
@@ -446,7 +410,7 @@ export const FestProvider: React.FC<{ children: React.ReactNode }> = ({ children
           batch.set(doc(db, 'tokens', t.id), t);
         }
         for (const col of SEED_COLLECTIONS) {
-          batch.set(doc(db, 'collections', col.id), col);
+          batch.set(doc(db, 'collections', col.id), { ...col, operatorUid: profile.uid });
         }
         for (const log of SEED_AUDIT_LOGS) {
           batch.set(doc(db, 'auditLogs', log.id), { ...log, actorUid: profile.uid });
@@ -520,79 +484,182 @@ export const FestProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  // Firebase Auth State Observer
+  // Strict Firebase Auth State Observer (Zero fallback or default roles)
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      if (creatingSuperAdminRef.current && user) {
+        setFirebaseUser(user);
+        return;
+      }
+
       setFirebaseUser(user);
-      if (user) {
-        try {
-          const userRef = doc(db, 'users', user.uid);
-          const snap = await getDoc(userRef);
-          const nowIso = new Date().toISOString();
-          const isSuperAdmin = user.email === '0802510405101022@baust.edu.bd';
-          let profile: UserProfile;
+      if (!user) {
+        setCurrentUser(null);
+        saveCachedOperatorSession(null);
+        setAuthLoading(false);
+        return;
+      }
 
-          if (snap.exists()) {
-            profile = snap.data() as UserProfile;
-          } else {
-            profile = {
-              uid: user.uid,
-              email: user.email || 'operator@baust.edu.bd',
-              displayName: user.displayName || 'Fest Operator',
-              role: isSuperAdmin ? 'Super Admin' : 'Counter Operator',
-              assignedCounterId: 'cnt-main-a',
-              isActive: true,
-              createdAt: nowIso,
-            };
-            await setDoc(userRef, profile);
+      const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine;
+      if (!isOnlineNow) {
+        const cached = loadCachedOperatorSession();
+        const cachedRole = cached?.user ? normalizeUserRole(cached.user.role) : null;
+        if (cached && cached.user.uid === user.uid && cached.user.isActive && cachedRole) {
+          const restoredProfile: UserProfile = { ...cached.user, role: cachedRole };
+          setCurrentUser(restoredProfile);
+          setActivePageState(getDefaultPageForRole(restoredProfile.role));
+          if (restoredProfile.assignedCounterId) {
+            setActiveCounterId(restoredProfile.assignedCounterId);
           }
+          setAuthLoading(false);
+          return;
+        }
+        await signOut(auth).catch(() => {});
+        setCurrentUser(null);
+        saveCachedOperatorSession(null);
+        setAuthError('Internet connection required to verify user registration in Firestore.');
+        setAuthLoading(false);
+        return;
+      }
 
-          setCurrentUser(profile);
-          setActivePageState(getDefaultPageForRole(profile.role));
-          const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine;
-          if (isOnlineNow) {
-            await ensureFirestoreSeeded(profile);
+      try {
+        const nowIso = new Date().toISOString();
+        const userRef = doc(db, 'users', user.uid);
+        const userSnap = await getDoc(userRef);
+
+        let profile: UserProfile | null = null;
+
+        if (userSnap.exists()) {
+          const raw = userSnap.data() as Record<string, unknown>;
+          const normalizedRole = normalizeUserRole(raw.role);
+          const isActive = raw.isActive === true;
+          if (!normalizedRole) {
+            await signOut(auth).catch(() => {});
+            setCurrentUser(null);
+            saveCachedOperatorSession(null);
+            setAuthError(ACCESS_DENIED_UNREGISTERED);
+            setAuthLoading(false);
+            return;
           }
-
-          if (profile.role === 'Super Admin' && isOnlineNow) {
-            try {
-              const idToken = await user.getIdToken();
-              const unlockRes = await fetch('/api/auth/firebase-unlock', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ idToken }),
+          if (!isActive) {
+            await signOut(auth).catch(() => {});
+            setCurrentUser(null);
+            saveCachedOperatorSession(null);
+            setAuthError('Access Denied: Your account has been deactivated. Please contact the Super Admin.');
+            setAuthLoading(false);
+            return;
+          }
+          profile = {
+            uid: String(raw.uid || user.uid),
+            email: normalizeEmail(String(raw.email || user.email || '')),
+            displayName: String(raw.displayName || user.displayName || user.email || 'Authorized User'),
+            role: normalizedRole,
+            isActive: true,
+            ...(typeof raw.assignedCounterId === 'string' && raw.assignedCounterId
+              ? { assignedCounterId: raw.assignedCounterId }
+              : {}),
+            ...(typeof raw.inviteId === 'string' && raw.inviteId
+              ? { inviteId: raw.inviteId }
+              : {}),
+            createdAt: String(raw.createdAt || nowIso),
+            ...(typeof raw.updatedAt === 'string' ? { updatedAt: raw.updatedAt } : {}),
+          };
+        } else if (user.email && user.emailVerified) {
+          const cleanEmail = normalizeEmail(user.email);
+          const emailHash = await sha256Hex(cleanEmail);
+          const inviteRef = doc(db, 'authorized_users', emailHash);
+          const inviteSnap = await getDoc(inviteRef);
+          if (inviteSnap.exists()) {
+            const inviteData = inviteSnap.data() as Record<string, unknown>;
+            const inviteRole = normalizeUserRole(inviteData.role);
+            if (inviteData.isActive === true && inviteRole) {
+              const rawRoleString = String(inviteData.role);
+              const assignedCounter =
+                typeof inviteData.assignedCounterId === 'string' && inviteData.assignedCounterId
+                  ? inviteData.assignedCounterId
+                  : undefined;
+              const displayName = String(
+                inviteData.displayName || user.displayName || cleanEmail.split('@')[0]
+              );
+              const claimBatch = writeBatch(db);
+              claimBatch.set(userRef, {
+                uid: user.uid,
+                email: cleanEmail,
+                displayName,
+                role: rawRoleString,
+                ...(assignedCounter ? { assignedCounterId: assignedCounter } : {}),
+                isActive: true,
+                inviteId: emailHash,
+                createdAt: nowIso,
+                updatedAt: nowIso,
               });
-              if (unlockRes.ok) {
-                const unlockData = (await unlockRes.json()) as { token?: string };
-                if (unlockData.token) setSessionToken(unlockData.token);
-              }
-            } catch {
-              // Non-blocking; can retry in Settings -> Role Credentials
+              claimBatch.update(inviteRef, {
+                linkedUid: user.uid,
+                updatedAt: nowIso,
+              });
+              await claimBatch.commit();
+              profile = {
+                uid: user.uid,
+                email: cleanEmail,
+                displayName,
+                role: inviteRole,
+                ...(assignedCounter ? { assignedCounterId: assignedCounter } : {}),
+                isActive: true,
+                inviteId: emailHash,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              };
             }
           }
-
-          const loginLogId = `log_${Date.now()}`;
-          const loginLogOp = setDoc(doc(db, 'auditLogs', loginLogId), {
-            id: loginLogId,
-            eventType: 'LOGIN',
-            severity: 'INFO',
-            actorUid: profile.uid,
-            actorName: profile.displayName,
-            actorRole: profile.role,
-            details: `Authenticated session started via Google Sign-In (${profile.email}).`,
-            ipAddress: '103.112.54.10',
-            createdAt: nowIso,
-          });
-          if (isOnlineNow) {
-            await loginLogOp;
-          } else {
-            void loginLogOp.catch(() => {});
-          }
-        } catch (err) {
-          handleFirestoreError(err, OperationType.GET, `users/${user.uid}`);
         }
+
+        if (!profile) {
+          await signOut(auth).catch(() => {});
+          setCurrentUser(null);
+          saveCachedOperatorSession(null);
+          setAuthError(ACCESS_DENIED_UNREGISTERED);
+          setAuthLoading(false);
+          return;
+        }
+
+        setAuthError(null);
+        setCurrentUser(profile);
+        setActivePageState(getDefaultPageForRole(profile.role));
+        if (profile.assignedCounterId) {
+          setActiveCounterId(profile.assignedCounterId);
+        }
+        saveCachedOperatorSession({
+          user: profile,
+          activeCounterId: profile.assignedCounterId || activeCounterId,
+          savedAt: nowIso,
+        });
+
+        await ensureFirestoreSeeded(profile);
+
+        const loginLogId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        await setDoc(doc(db, 'auditLogs', loginLogId), {
+          id: loginLogId,
+          eventType: 'LOGIN',
+          severity: 'INFO',
+          actorUid: profile.uid,
+          actorName: profile.displayName,
+          actorRole: profile.role,
+          details: `Authenticated session started for ${profile.email} (${profile.role}).`,
+          ipAddress: '103.112.54.10',
+          createdAt: nowIso,
+        }).catch(() => {});
+      } catch (err) {
+        await signOut(auth).catch(() => {});
+        setCurrentUser(null);
+        saveCachedOperatorSession(null);
+        setAuthError(
+          err instanceof Error && err.message
+            ? err.message
+            : ACCESS_DENIED_UNREGISTERED
+        );
+      } finally {
+        setAuthLoading(false);
       }
-      setAuthLoading(false);
     });
     return () => unsubscribe();
   }, [ensureFirestoreSeeded]);
@@ -726,531 +793,525 @@ export const FestProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => window.removeEventListener('popstate', enforcePathRoute);
   }, [currentUser, pushNotification]);
 
-  const refreshAuthStatus = useCallback(async () => {
-    try {
-      const res = await fetch('/api/auth/status');
-      if (res.ok) {
-        const data = (await res.json()) as AuthBootstrapStatus;
-        setAuthStatus(data);
-        saveCachedAuthStatus(data);
-      }
-    } catch {
-      const cached = loadCachedAuthStatus<AuthBootstrapStatus>();
-      if (cached) setAuthStatus(cached);
-    }
-  }, []);
-
-  useEffect(() => {
-    void refreshAuthStatus();
-  }, [refreshAuthStatus]);
-
-  const loginWithGoogle = useCallback(async () => {
-    setAuthError(null);
-    if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      setAuthError('Google Sign-In requires an internet connection. Offline mode resumes active signed-in sessions.');
-      return;
-    }
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google Sign-In failed.';
-      setAuthError(msg);
-    }
-  }, []);
-
-  const applyAuthenticatedProfile = useCallback(
-    (profile: UserProfile, token: string, details: string) => {
-      const nowIso = new Date().toISOString();
-      const targetCounter = profile.assignedCounterId || activeCounterId;
-      setSessionToken(token);
-      setCurrentUser(profile);
-      setActivePageState(getDefaultPageForRole(profile.role));
-      if (profile.assignedCounterId) {
-        setActiveCounterId(profile.assignedCounterId);
-      }
-      saveCachedOperatorSession({
-        user: profile,
-        activeCounterId: targetCounter,
-        savedAt: nowIso,
-      });
-      const logEntry: AuditLog = {
-        id: `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        eventType: 'LOGIN',
-        severity: 'INFO',
-        actorUid: profile.uid,
-        actorName: profile.displayName,
-        actorRole: profile.role,
-        details,
-        ipAddress: '103.112.54.18',
-        createdAt: nowIso,
-      };
-      setAuditLogs((prev) => [logEntry, ...prev]);
-      pushNotification({
-        category: 'Success',
-        title: `Signed in as ${profile.role}`,
-        message: `Authenticated profile: ${profile.displayName}`,
-      });
-    },
-    [pushNotification, activeCounterId]
-  );
-
-  const loginWithCredentials = useCallback(
-    async (role: UserRole, loginId: string, password: string): Promise<boolean> => {
-      setAuthError(null);
-      try {
-        const res = await fetch('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ role, loginId, password }),
-        });
-        const data = (await res.json()) as {
-          token?: string;
-          user?: UserProfile;
-          error?: string;
-        };
-        if (!res.ok || !data.token || !data.user) {
-          setAuthError(data.error || 'Authentication failed.');
-          return false;
-        }
-        applyAuthenticatedProfile(
-          data.user,
-          data.token,
-          `Operator verified ID & password for ${data.user.role} workspace.`
-        );
-        return true;
-      } catch {
-        setAuthError('Unable to reach authentication server.');
-        return false;
-      }
-    },
-    [applyAuthenticatedProfile]
-  );
-
-  const bootstrapSuperAdmin = useCallback(
+  const registerSuperAdmin = useCallback(
     async (params: {
-      loginId: string;
-      password: string;
-      additionalRoles?: Array<{ role: UserRole; loginId: string; password: string }>;
-    }): Promise<boolean> => {
-      setAuthError(null);
-      try {
-        const res = await fetch('/api/auth/bootstrap', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(params),
-        });
-        const data = (await res.json()) as {
-          token?: string;
-          user?: UserProfile;
-          error?: string;
-        };
-        if (!res.ok || !data.token || !data.user) {
-          setAuthError(data.error || 'Failed to initialize Super Admin credentials.');
-          return false;
-        }
-        await refreshAuthStatus();
-        applyAuthenticatedProfile(
-          data.user,
-          data.token,
-          'Initial Super Admin credentials claimed and authenticated.'
-        );
-        return true;
-      } catch {
-        setAuthError('Unable to reach authentication server.');
-        return false;
-      }
-    },
-    [applyAuthenticatedProfile, refreshAuthStatus]
-  );
-
-  const unlockCredentialSession = useCallback(
-    async (loginId: string, password: string): Promise<boolean> => {
-      setAuthError(null);
-      if (!currentUser || currentUser.role !== 'Super Admin') {
-        setAuthError('Super Admin clearance required.');
-        return false;
-      }
-      try {
-        const res = await fetch('/api/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ role: 'Super Admin', loginId, password }),
-        });
-        const data = (await res.json()) as { token?: string; error?: string };
-        if (!res.ok || !data.token) {
-          setAuthError(data.error || 'Invalid Super Admin ID or password.');
-          return false;
-        }
-        setSessionToken(data.token);
-        return true;
-      } catch {
-        setAuthError('Unable to verify Super Admin credentials.');
-        return false;
-      }
-    },
-    [currentUser]
-  );
-
-  const unlockWithFirebaseGoogle = useCallback(async (): Promise<boolean> => {
-    setAuthError(null);
-    if (!currentUser || currentUser.role !== 'Super Admin') {
-      setAuthError('Super Admin clearance required.');
-      return false;
-    }
-    if (!firebaseUser) {
-      setAuthError('Google Sign-In session is required.');
-      return false;
-    }
-    try {
-      const idToken = await firebaseUser.getIdToken(true);
-      const res = await fetch('/api/auth/firebase-unlock', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idToken }),
-      });
-      const data = (await res.json()) as { token?: string; error?: string };
-      if (!res.ok || !data.token) {
-        setAuthError(data.error || 'Could not verify Google Super Admin session.');
-        return false;
-      }
-      setSessionToken(data.token);
-      return true;
-    } catch {
-      setAuthError('Unable to reach authentication server.');
-      return false;
-    }
-  }, [currentUser, firebaseUser]);
-
-  const fetchRoleCredentials = useCallback(async (): Promise<{
-    credentials: AdminRoleCredentialRow[];
-    accounts: AdminOperatorAccountRow[];
-    emailConfigured: boolean;
-    senderEmail?: string;
-  }> => {
-    if (!currentUser || currentUser.role !== 'Super Admin' || !sessionToken) {
-      return { credentials: [], accounts: [], emailConfigured: false };
-    }
-    const res = await fetch('/api/auth/credentials', {
-      headers: { Authorization: `Bearer ${sessionToken}` },
-    });
-    if (!res.ok) {
-      if (res.status === 401) setSessionToken(null);
-      return { credentials: [], accounts: [], emailConfigured: false };
-    }
-    const data = (await res.json()) as {
-      credentials?: AdminRoleCredentialRow[];
-      accounts?: AdminOperatorAccountRow[];
-      emailConfigured?: boolean;
-      senderEmail?: string;
-    };
-    return {
-      credentials: data.credentials || [],
-      accounts: data.accounts || [],
-      emailConfigured: Boolean(data.emailConfigured),
-      senderEmail: data.senderEmail,
-    };
-  }, [currentUser, sessionToken]);
-
-  const saveRoleCredential = useCallback(
-    async (params: {
-      role: UserRole;
-      loginId: string;
-      password: string;
-      recoveryEmail?: string;
-    }): Promise<{ ok: boolean; error?: string; item?: AdminRoleCredentialRow }> => {
-      if (!currentUser || currentUser.role !== 'Super Admin' || !sessionToken) {
-        return { ok: false, error: 'Super Admin session verification required.' };
-      }
-      try {
-        const res = await fetch('/api/auth/credentials', {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${sessionToken}`,
-          },
-          body: JSON.stringify(params),
-        });
-        const data = (await res.json()) as {
-          credential?: AdminRoleCredentialRow;
-          error?: string;
-        };
-        if (!res.ok || !data.credential) {
-          return { ok: false, error: data.error || 'Failed to update role credential.' };
-        }
-        await refreshAuthStatus();
-        return { ok: true, item: data.credential };
-      } catch {
-        return { ok: false, error: 'Unable to reach authentication server.' };
-      }
-    },
-    [currentUser, sessionToken, refreshAuthStatus]
-  );
-
-  const saveRoleRecoveryEmail = useCallback(
-    async (params: {
-      role: UserRole;
-      recoveryEmail: string;
-    }): Promise<{ ok: boolean; error?: string; item?: AdminRoleCredentialRow }> => {
-      if (!currentUser || currentUser.role !== 'Super Admin' || !sessionToken) {
-        return { ok: false, error: 'Super Admin session verification required.' };
-      }
-      try {
-        const res = await fetch('/api/auth/credentials/recovery-email', {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${sessionToken}`,
-          },
-          body: JSON.stringify(params),
-        });
-        const data = (await res.json()) as {
-          credential?: AdminRoleCredentialRow;
-          error?: string;
-        };
-        if (!res.ok || !data.credential) {
-          return { ok: false, error: data.error || 'Failed to save recovery Gmail.' };
-        }
-        return { ok: true, item: data.credential };
-      } catch {
-        return { ok: false, error: 'Unable to reach authentication server.' };
-      }
-    },
-    [currentUser, sessionToken]
-  );
-
-  const createOperatorAccount = useCallback(
-    async (params: {
-      role: UserRole;
-      displayName: string;
-      loginId: string;
-      password: string;
-      recoveryEmail?: string;
-      assignedCounterId?: string;
-    }): Promise<{ ok: boolean; error?: string; account?: AdminOperatorAccountRow }> => {
-      if (!currentUser || currentUser.role !== 'Super Admin' || !sessionToken) {
-        return { ok: false, error: 'Super Admin session verification required.' };
-      }
-      try {
-        const res = await fetch('/api/auth/accounts', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${sessionToken}`,
-          },
-          body: JSON.stringify(params),
-        });
-        const data = (await res.json()) as {
-          account?: AdminOperatorAccountRow;
-          error?: string;
-        };
-        if (!res.ok || !data.account) {
-          return { ok: false, error: data.error || 'Failed to create account.' };
-        }
-        await refreshAuthStatus();
-        return { ok: true, account: data.account };
-      } catch {
-        return { ok: false, error: 'Unable to reach authentication server.' };
-      }
-    },
-    [currentUser, sessionToken, refreshAuthStatus]
-  );
-
-  const updateOperatorAccount = useCallback(
-    async (params: {
-      accountId: string;
-      role: UserRole;
-      displayName: string;
-      loginId: string;
-      password?: string;
-      recoveryEmail?: string;
-      assignedCounterId?: string;
-    }): Promise<{ ok: boolean; error?: string; account?: AdminOperatorAccountRow }> => {
-      if (!currentUser || currentUser.role !== 'Super Admin' || !sessionToken) {
-        return { ok: false, error: 'Super Admin session verification required.' };
-      }
-      try {
-        const res = await fetch(`/api/auth/accounts/${encodeURIComponent(params.accountId)}`, {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${sessionToken}`,
-          },
-          body: JSON.stringify(params),
-        });
-        const data = (await res.json()) as {
-          account?: AdminOperatorAccountRow;
-          error?: string;
-        };
-        if (!res.ok || !data.account) {
-          return { ok: false, error: data.error || 'Failed to update account.' };
-        }
-        await refreshAuthStatus();
-        return { ok: true, account: data.account };
-      } catch {
-        return { ok: false, error: 'Unable to reach authentication server.' };
-      }
-    },
-    [currentUser, sessionToken, refreshAuthStatus]
-  );
-
-  const deleteOperatorAccount = useCallback(
-    async (accountId: string): Promise<{ ok: boolean; error?: string }> => {
-      if (!currentUser || currentUser.role !== 'Super Admin' || !sessionToken) {
-        return { ok: false, error: 'Super Admin session verification required.' };
-      }
-      try {
-        const res = await fetch(`/api/auth/accounts/${encodeURIComponent(accountId)}`, {
-          method: 'DELETE',
-          headers: { Authorization: `Bearer ${sessionToken}` },
-        });
-        const data = (await res.json()) as { ok?: boolean; error?: string };
-        if (!res.ok || !data.ok) {
-          return { ok: false, error: data.error || 'Failed to delete account.' };
-        }
-        await refreshAuthStatus();
-        return { ok: true };
-      } catch {
-        return { ok: false, error: 'Unable to reach authentication server.' };
-      }
-    },
-    [currentUser, sessionToken, refreshAuthStatus]
-  );
-
-  const requestAdminPasswordReset = useCallback(
-    async (params: {
-      role: UserRole;
-      loginId?: string;
       email: string;
-    }): Promise<{ ok: boolean; message?: string; error?: string }> => {
+      password: string;
+      confirmPassword: string;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      setAuthError(null);
+      const validation = validateSuperAdminSetupForm(params);
+      if (!validation.valid) {
+        const msg = validation.error || 'Invalid Super Admin account details.';
+        setAuthError(msg);
+        return { ok: false, error: msg };
+      }
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        const msg = 'An internet connection is required to create the Super Admin account.';
+        setAuthError(msg);
+        return { ok: false, error: msg };
+      }
+
+      const cleanEmail = normalizeEmail(params.email);
+      const configRef = doc(db, 'system_config', 'super_admin');
+      const existingConfig = await getDocFromServer(configRef);
+      if (existingConfig.exists()) {
+        setSuperAdminExists(true);
+        const msg = 'A Super Admin account already exists. Please sign in.';
+        setAuthError(msg);
+        return { ok: false, error: msg };
+      }
+
+      creatingSuperAdminRef.current = true;
+      let createdAuthUser: User | null = null;
       try {
-        const res = await fetch('/api/auth/forgot-password', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(params),
+        const cred = await createUserWithEmailAndPassword(auth, cleanEmail, params.password);
+        createdAuthUser = cred.user;
+        const nowIso = new Date().toISOString();
+        const emailHash = await sha256Hex(cleanEmail);
+
+        const batch = writeBatch(db);
+        batch.set(configRef, {
+          initialized: true,
+          superAdminUid: cred.user.uid,
+          createdAt: nowIso,
         });
-        const data = (await res.json()) as { ok?: boolean; message?: string; error?: string };
-        if (!res.ok || !data.ok) {
-          return { ok: false, error: data.error || 'Could not send password reset email.' };
-        }
-        return {
-          ok: true,
-          message:
-            data.message ||
-            'If the entered Gmail matches a registered Super Admin or Admin recovery email, a reset link has been sent.',
+        batch.set(doc(db, 'users', cred.user.uid), {
+          uid: cred.user.uid,
+          email: cleanEmail,
+          displayName: 'Super Admin',
+          role: 'super_admin',
+          isActive: true,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+        batch.set(doc(db, 'registered_emails', emailHash), {
+          id: emailHash,
+          active: true,
+          createdAt: nowIso,
+        });
+        await batch.commit();
+
+        const profile: UserProfile = {
+          uid: cred.user.uid,
+          email: cleanEmail,
+          displayName: 'Super Admin',
+          role: 'Super Admin',
+          isActive: true,
+          createdAt: nowIso,
+          updatedAt: nowIso,
         };
-      } catch {
-        return { ok: false, error: 'Unable to reach authentication server.' };
+
+        setSuperAdminExists(true);
+        setFirebaseUser(cred.user);
+        setCurrentUser(profile);
+        setActivePageState(getDefaultPageForRole(profile.role));
+        saveCachedOperatorSession({
+          user: profile,
+          activeCounterId,
+          savedAt: nowIso,
+        });
+
+        await ensureFirestoreSeeded(profile);
+
+        const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        await setDoc(doc(db, 'auditLogs', logId), {
+          id: logId,
+          eventType: 'LOGIN',
+          severity: 'INFO',
+          actorUid: profile.uid,
+          actorName: profile.displayName,
+          actorRole: profile.role,
+          details: `Initial Super Admin account created and authenticated (${profile.email}).`,
+          ipAddress: '103.112.54.10',
+          createdAt: nowIso,
+        }).catch(() => {});
+
+        pushNotification({
+          category: 'Success',
+          title: 'Super Admin Created',
+          message: `Initial setup locked to ${profile.email}.`,
+        });
+
+        return { ok: true };
+      } catch (err) {
+        if (createdAuthUser) {
+          await createdAuthUser.delete().catch(() => signOut(auth).catch(() => {}));
+        }
+        await refreshSuperAdminStatus();
+        const msg = mapFirebaseAuthError(err);
+        setAuthError(msg);
+        return { ok: false, error: msg };
+      } finally {
+        creatingSuperAdminRef.current = false;
+        setAuthLoading(false);
+      }
+    },
+    [activeCounterId, ensureFirestoreSeeded, pushNotification, refreshSuperAdminStatus]
+  );
+
+  const loginWithEmailPassword = useCallback(
+    async (email: string, password: string): Promise<{ ok: boolean; error?: string }> => {
+      setAuthError(null);
+      if (!isValidEmail(email)) {
+        const msg = 'Enter a valid email address.';
+        setAuthError(msg);
+        return { ok: false, error: msg };
+      }
+      if (!password) {
+        const msg = 'Enter your password.';
+        setAuthError(msg);
+        return { ok: false, error: msg };
+      }
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        const msg = 'Sign-in requires an internet connection.';
+        setAuthError(msg);
+        return { ok: false, error: msg };
+      }
+      try {
+        await signInWithEmailAndPassword(auth, normalizeEmail(email), password);
+        return { ok: true };
+      } catch (err) {
+        const msg = mapFirebaseAuthError(err);
+        setAuthError(msg);
+        return { ok: false, error: msg };
       }
     },
     []
   );
 
-  const verifyPasswordResetToken = useCallback(async (token: string) => {
+  const loginWithGoogle = useCallback(async (): Promise<{ ok: boolean; error?: string }> => {
+    setAuthError(null);
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      const msg = 'Google Sign-In requires an internet connection.';
+      setAuthError(msg);
+      return { ok: false, error: msg };
+    }
     try {
-      const res = await fetch(`/api/auth/reset-password/verify?token=${encodeURIComponent(token)}`);
-      const data = (await res.json()) as {
-        ok?: boolean;
-        role?: 'Super Admin' | 'Admin';
-        displayName?: string;
-        loginId?: string;
-        expiresAt?: string;
-        error?: string;
-      };
-      if (!res.ok || !data.ok) {
-        return { ok: false, error: data.error || 'Invalid or expired reset link.' };
-      }
-      return {
-        ok: true,
-        role: data.role,
-        displayName: data.displayName,
-        loginId: data.loginId,
-        expiresAt: data.expiresAt,
-      };
-    } catch {
-      return { ok: false, error: 'Unable to verify reset link.' };
+      await signInWithPopup(auth, googleProvider);
+      return { ok: true };
+    } catch (err) {
+      const msg = mapFirebaseAuthError(err);
+      setAuthError(msg);
+      return { ok: false, error: msg };
     }
   }, []);
 
-  const completePasswordReset = useCallback(
-    async (params: { token: string; newPassword: string }) => {
+  const sendPasswordReset = useCallback(
+    async (email: string): Promise<{ ok: boolean; message?: string; error?: string }> => {
+      setAuthError(null);
+      if (!isValidEmail(email)) {
+        return { ok: false, error: 'Enter a valid email address.' };
+      }
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        return { ok: false, error: 'Password reset requires an internet connection.' };
+      }
+      const cleanEmail = normalizeEmail(email);
       try {
-        const res = await fetch('/api/auth/reset-password', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(params),
-        });
-        const data = (await res.json()) as {
-          ok?: boolean;
-          role?: 'Super Admin' | 'Admin';
-          loginId?: string;
-          displayName?: string;
-          error?: string;
-        };
-        if (!res.ok || !data.ok) {
-          return { ok: false, error: data.error || 'Failed to reset password.' };
+        const emailHash = await sha256Hex(cleanEmail);
+        const regRef = doc(db, 'registered_emails', emailHash);
+        const regSnap = await getDocFromServer(regRef);
+        const regData = regSnap.data() as { active?: boolean } | undefined;
+        if (!regSnap.exists() || regData?.active === false) {
+          return {
+            ok: false,
+            error: 'This email is not registered in the system.',
+          };
         }
-        await refreshAuthStatus();
+
+        await sendPasswordResetEmail(auth, cleanEmail);
         return {
           ok: true,
-          role: data.role,
-          loginId: data.loginId,
-          displayName: data.displayName,
+          message:
+            'Password reset email sent! Please check your inbox and spam folder for the official Firebase password reset link.',
         };
-      } catch {
-        return { ok: false, error: 'Unable to reach authentication server.' };
+      } catch (err) {
+        return {
+          ok: false,
+          error: mapFirebaseAuthError(err),
+        };
       }
     },
-    [refreshAuthStatus]
+    []
   );
 
-  const resetAllRoleCredentials = useCallback(async (): Promise<{
-    ok: boolean;
+  const fetchStaffDirectory = useCallback(async (): Promise<{
+    users: UserProfile[];
+    invites: AuthorizedUserInvite[];
     error?: string;
   }> => {
-    if (!currentUser || currentUser.role !== 'Super Admin' || !sessionToken) {
-      return { ok: false, error: 'Super Admin verification required.' };
+    if (!currentUser || !isAdminOrSuperAdmin(currentUser.role)) {
+      return { users: [], invites: [], error: 'Admin clearance required.' };
     }
     try {
-      const res = await fetch('/api/auth/reset', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${sessionToken}` },
-      });
-      const data = (await res.json()) as {
-        ok?: boolean;
-        status?: AuthBootstrapStatus;
-        error?: string;
+      const [usersSnap, invitesSnap] = await Promise.all([
+        getDocs(collection(db, 'users')),
+        getDocs(collection(db, 'authorized_users')),
+      ]);
+
+      const users: UserProfile[] = [];
+      for (const d of usersSnap.docs) {
+        const raw = d.data() as Record<string, unknown>;
+        const role = normalizeUserRole(raw.role);
+        if (!role) continue;
+        users.push({
+          uid: String(raw.uid || d.id),
+          email: normalizeEmail(String(raw.email || '')),
+          displayName: String(raw.displayName || raw.email || d.id),
+          role,
+          isActive: raw.isActive !== false,
+          ...(typeof raw.assignedCounterId === 'string' && raw.assignedCounterId
+            ? { assignedCounterId: raw.assignedCounterId }
+            : {}),
+          ...(typeof raw.inviteId === 'string' && raw.inviteId
+            ? { inviteId: raw.inviteId }
+            : {}),
+          createdAt: String(raw.createdAt || ''),
+          ...(typeof raw.updatedAt === 'string' ? { updatedAt: raw.updatedAt } : {}),
+        });
+      }
+
+      const invites: AuthorizedUserInvite[] = [];
+      for (const d of invitesSnap.docs) {
+        const raw = d.data() as Record<string, unknown>;
+        const role = normalizeUserRole(raw.role);
+        if (!role) continue;
+        invites.push({
+          id: String(raw.id || d.id),
+          email: normalizeEmail(String(raw.email || '')),
+          displayName: String(raw.displayName || raw.email || d.id),
+          role,
+          isActive: raw.isActive !== false,
+          ...(typeof raw.assignedCounterId === 'string' && raw.assignedCounterId
+            ? { assignedCounterId: raw.assignedCounterId }
+            : {}),
+          ...(typeof raw.linkedUid === 'string' && raw.linkedUid
+            ? { linkedUid: raw.linkedUid }
+            : {}),
+          createdAt: String(raw.createdAt || ''),
+          ...(typeof raw.updatedAt === 'string' ? { updatedAt: raw.updatedAt } : {}),
+        });
+      }
+
+      users.sort((a, b) => a.displayName.localeCompare(b.displayName));
+      invites.sort((a, b) => a.displayName.localeCompare(b.displayName));
+      return { users, invites };
+    } catch (err) {
+      return {
+        users: [],
+        invites: [],
+        error: err instanceof Error ? err.message : 'Unable to load authorized user directory.',
       };
-      if (!res.ok || !data.ok) {
-        return { ok: false, error: data.error || 'Failed to reset role credentials.' };
-      }
-      if (data.status) {
-        setAuthStatus(data.status);
-      } else {
-        await refreshAuthStatus();
-      }
-      pushNotification({
-        category: 'Success',
-        title: 'All Role Credentials Reset',
-        message: 'Previous passwords cleared. Set new IDs & passwords below or on sign-in.',
-      });
-      return { ok: true };
-    } catch {
-      return { ok: false, error: 'Unable to reach authentication server.' };
     }
-  }, [currentUser, sessionToken, refreshAuthStatus, pushNotification]);
+  }, [currentUser]);
+
+  const registerStaffUser = useCallback(
+    async (params: {
+      displayName: string;
+      email: string;
+      role: UserRole;
+      password?: string;
+      assignedCounterId?: string;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      if (!currentUser || currentUser.role !== 'Super Admin') {
+        return { ok: false, error: 'Super Admin clearance required to register users.' };
+      }
+      const cleanName = params.displayName.trim().slice(0, 120);
+      const cleanEmail = normalizeEmail(params.email);
+      const cleanPassword = params.password || '';
+      const cleanCounter = params.assignedCounterId?.trim() || '';
+
+      if (cleanName.length < 2) {
+        return { ok: false, error: 'Full Name must be at least 2 characters.' };
+      }
+      if (!isValidEmail(cleanEmail)) {
+        return { ok: false, error: 'Enter a valid email address.' };
+      }
+      if (!ALL_USER_ROLES.includes(params.role)) {
+        return { ok: false, error: 'Select a valid operational role.' };
+      }
+      if (cleanPassword.length > 0 && cleanPassword.length < 6) {
+        return { ok: false, error: 'Password must be at least 6 characters.' };
+      }
+      if (cleanPassword.length > 128) {
+        return { ok: false, error: 'Password must be 128 characters or fewer.' };
+      }
+
+      try {
+        const emailHash = await sha256Hex(cleanEmail);
+        const [usersSnap, inviteSnap, regSnap] = await Promise.all([
+          getDocs(collection(db, 'users')),
+          getDoc(doc(db, 'authorized_users', emailHash)),
+          getDoc(doc(db, 'registered_emails', emailHash)),
+        ]);
+
+        const duplicateUser = usersSnap.docs.find(
+          (d) => normalizeEmail(String(d.data().email || '')) === cleanEmail
+        );
+        if (duplicateUser) {
+          return {
+            ok: false,
+            error: `Email ${cleanEmail} is already registered in the user directory.`,
+          };
+        }
+        if (inviteSnap.exists() && !cleanPassword) {
+          return {
+            ok: false,
+            error: `Email ${cleanEmail} is already in the Google Sign-In allowlist.`,
+          };
+        }
+
+        const nowIso = new Date().toISOString();
+        const firestoreRole = toFirestoreRole(params.role);
+
+        if (cleanPassword.length >= 6) {
+          const { uid } = await createStaffAuthUser(cleanEmail, cleanPassword);
+          const wb = writeBatch(db);
+          wb.set(doc(db, 'users', uid), {
+            uid,
+            email: cleanEmail,
+            displayName: cleanName,
+            role: firestoreRole,
+            ...(cleanCounter ? { assignedCounterId: cleanCounter } : {}),
+            isActive: true,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          });
+          if (regSnap.exists()) {
+            wb.update(doc(db, 'registered_emails', emailHash), {
+              active: true,
+              updatedAt: nowIso,
+            });
+          } else {
+            wb.set(doc(db, 'registered_emails', emailHash), {
+              id: emailHash,
+              active: true,
+              createdAt: nowIso,
+            });
+          }
+          if (inviteSnap.exists()) {
+            wb.delete(doc(db, 'authorized_users', emailHash));
+          }
+          await wb.commit();
+        } else {
+          const wb = writeBatch(db);
+          wb.set(doc(db, 'authorized_users', emailHash), {
+            id: emailHash,
+            email: cleanEmail,
+            displayName: cleanName,
+            role: firestoreRole,
+            ...(cleanCounter ? { assignedCounterId: cleanCounter } : {}),
+            isActive: true,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          });
+          if (regSnap.exists()) {
+            wb.update(doc(db, 'registered_emails', emailHash), {
+              active: true,
+              updatedAt: nowIso,
+            });
+          } else {
+            wb.set(doc(db, 'registered_emails', emailHash), {
+              id: emailHash,
+              active: true,
+              createdAt: nowIso,
+            });
+          }
+          await wb.commit();
+        }
+
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: mapFirebaseAuthError(err) };
+      }
+    },
+    [currentUser]
+  );
+
+  const updateStaffUser = useCallback(
+    async (params: {
+      targetUid?: string;
+      inviteId?: string;
+      email: string;
+      displayName: string;
+      role: UserRole;
+      assignedCounterId?: string;
+      isActive: boolean;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      if (!currentUser || currentUser.role !== 'Super Admin') {
+        return { ok: false, error: 'Super Admin clearance required.' };
+      }
+      const cleanName = params.displayName.trim().slice(0, 120);
+      const cleanEmail = normalizeEmail(params.email);
+      const cleanCounter = params.assignedCounterId?.trim() || '';
+
+      if (cleanName.length < 2) {
+        return { ok: false, error: 'Display Name must be at least 2 characters.' };
+      }
+      if (!ALL_USER_ROLES.includes(params.role)) {
+        return { ok: false, error: 'Invalid role selected.' };
+      }
+      if (params.targetUid === currentUser.uid) {
+        if (params.role !== 'Super Admin') {
+          return { ok: false, error: 'You cannot demote your own Super Admin role.' };
+        }
+        if (!params.isActive) {
+          return { ok: false, error: 'You cannot deactivate your own active Super Admin account.' };
+        }
+      }
+
+      try {
+        const nowIso = new Date().toISOString();
+        const firestoreRole = toFirestoreRole(params.role);
+        const emailHash = await sha256Hex(cleanEmail);
+        const regRef = doc(db, 'registered_emails', emailHash);
+        const regSnap = await getDoc(regRef);
+
+        const wb = writeBatch(db);
+        if (params.targetUid) {
+          wb.update(doc(db, 'users', params.targetUid), {
+            displayName: cleanName,
+            role: firestoreRole,
+            isActive: params.isActive,
+            assignedCounterId: cleanCounter ? cleanCounter : deleteField(),
+            updatedAt: nowIso,
+          });
+        }
+        if (params.inviteId) {
+          wb.update(doc(db, 'authorized_users', params.inviteId), {
+            displayName: cleanName,
+            role: firestoreRole,
+            isActive: params.isActive,
+            assignedCounterId: cleanCounter ? cleanCounter : deleteField(),
+            updatedAt: nowIso,
+          });
+        }
+        if (regSnap.exists()) {
+          wb.update(regRef, {
+            active: params.isActive,
+            updatedAt: nowIso,
+          });
+        } else {
+          wb.set(regRef, {
+            id: emailHash,
+            active: params.isActive,
+            createdAt: nowIso,
+          });
+        }
+        await wb.commit();
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Failed to update user access.',
+        };
+      }
+    },
+    [currentUser]
+  );
+
+  const removeStaffUser = useCallback(
+    async (params: {
+      targetUid?: string;
+      inviteId?: string;
+      email: string;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      if (!currentUser || currentUser.role !== 'Super Admin') {
+        return { ok: false, error: 'Super Admin clearance required.' };
+      }
+      if (params.targetUid && params.targetUid === currentUser.uid) {
+        return { ok: false, error: 'You cannot remove your own Super Admin account.' };
+      }
+      try {
+        const emailHash = await sha256Hex(normalizeEmail(params.email));
+        const regRef = doc(db, 'registered_emails', emailHash);
+        const regSnap = await getDoc(regRef);
+
+        const wb = writeBatch(db);
+        if (params.targetUid) {
+          wb.delete(doc(db, 'users', params.targetUid));
+        }
+        if (params.inviteId) {
+          wb.delete(doc(db, 'authorized_users', params.inviteId));
+        }
+        if (regSnap.exists()) {
+          wb.delete(regRef);
+        }
+        await wb.commit();
+        return { ok: true };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Failed to remove user.',
+        };
+      }
+    },
+    [currentUser]
+  );
 
   const logout = useCallback(async () => {
     saveCachedOperatorSession(null);
-    if (sessionToken) {
-      try {
-        await fetch('/api/auth/logout', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${sessionToken}` },
-        });
-      } catch {
-        // Non-blocking on sign-out
-      }
-    }
     if (currentUser) {
       const nowIso = new Date().toISOString();
       const logoutLog: AuditLog = {
@@ -1268,11 +1329,7 @@ export const FestProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const isOnlineNow = typeof navigator === 'undefined' || navigator.onLine;
         const logOp = setDoc(doc(db, 'auditLogs', logoutLog.id), logoutLog);
         if (isOnlineNow) {
-          try {
-            await logOp;
-          } catch {
-            // Non-blocking on sign-out
-          }
+          await logOp.catch(() => {});
         } else {
           void logOp.catch(() => {});
         }
@@ -1280,11 +1337,12 @@ export const FestProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } else {
         setAuditLogs((prev) => [logoutLog, ...prev]);
       }
+    } else if (firebaseUser) {
+      await signOut(auth).catch(() => {});
     }
-    setSessionToken(null);
     setCurrentUser(null);
     setAuthError(null);
-  }, [currentUser, isFirebaseMode, sessionToken]);
+  }, [currentUser, firebaseUser, isFirebaseMode]);
 
   const verifyAndCollect = useCallback(
     async ({
@@ -2446,11 +2504,9 @@ export const FestProvider: React.FC<{ children: React.ReactNode }> = ({ children
     currentUser,
     authLoading,
     isFirebaseMode,
-    hasCredentialSession: Boolean(sessionToken),
-    authStatus,
-    refreshAuthStatus,
-    pendingResetToken,
-    clearPendingResetToken,
+    superAdminExists,
+    superAdminCheckError,
+    refreshSuperAdminStatus,
     activePage,
     setActivePage,
     activeCounterId,
@@ -2465,21 +2521,14 @@ export const FestProvider: React.FC<{ children: React.ReactNode }> = ({ children
     stats,
     notifications,
     dismissNotification,
+    registerSuperAdmin,
+    loginWithEmailPassword,
     loginWithGoogle,
-    loginWithCredentials,
-    bootstrapSuperAdmin,
-    unlockCredentialSession,
-    unlockWithFirebaseGoogle,
-    fetchRoleCredentials,
-    saveRoleCredential,
-    saveRoleRecoveryEmail,
-    createOperatorAccount,
-    updateOperatorAccount,
-    deleteOperatorAccount,
-    requestAdminPasswordReset,
-    verifyPasswordResetToken,
-    completePasswordReset,
-    resetAllRoleCredentials,
+    sendPasswordReset,
+    fetchStaffDirectory,
+    registerStaffUser,
+    updateStaffUser,
+    removeStaffUser,
     logout,
     verifyAndCollect,
     addToken,
@@ -2494,6 +2543,7 @@ export const FestProvider: React.FC<{ children: React.ReactNode }> = ({ children
     updateSettings,
     resetDemoData,
     authError,
+    clearAuthError,
   };
 
   return <FestContext.Provider value={value}>{children}</FestContext.Provider>;

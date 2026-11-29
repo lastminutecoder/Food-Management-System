@@ -8,7 +8,6 @@ export const MAX_EVENT_LOGO_LENGTH = 250_000;
 
 const BRANDING_CACHE_KEY = 'fest_event_branding_cache_v1';
 const ACTIVE_SESSION_CACHE_KEY = 'fest_active_session_cache_v1';
-const AUTH_STATUS_CACHE_KEY = 'fest_auth_status_cache_v1';
 
 export interface CachedEventBranding {
   eventName: string;
@@ -127,26 +126,6 @@ export function saveCachedOperatorSession(session: CachedOperatorSession | null)
       return;
     }
     window.localStorage.setItem(ACTIVE_SESSION_CACHE_KEY, JSON.stringify(session));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-export function loadCachedAuthStatus<T>(): T | null {
-  if (typeof window === 'undefined' || !window.localStorage) return null;
-  try {
-    const raw = window.localStorage.getItem(AUTH_STATUS_CACHE_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw) as T;
-  } catch {
-    return null;
-  }
-}
-
-export function saveCachedAuthStatus<T>(status: T): void {
-  if (typeof window === 'undefined' || !window.localStorage) return;
-  try {
-    window.localStorage.setItem(AUTH_STATUS_CACHE_KEY, JSON.stringify(status));
   } catch {
     // Ignore storage quota errors
   }

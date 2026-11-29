@@ -7,16 +7,57 @@ export type UserRole =
   | 'Staff'
   | 'Cleaner';
 
-export const CREDENTIAL_ROLES: UserRole[] = [
+export type FirestoreUserRole =
+  | 'super_admin'
+  | 'admin'
+  | 'event_manager'
+  | 'counter_operator'
+  | 'volunteer'
+  | 'staff'
+  | 'cleaner';
+
+export const ALL_USER_ROLES: UserRole[] = [
   'Super Admin',
   'Admin',
   'Event Manager',
+  'Counter Operator',
+  'Volunteer',
+  'Staff',
+  'Cleaner',
 ];
 
-export const PASSWORD_RESET_ROLES: UserRole[] = [
-  'Super Admin',
-  'Admin',
-];
+const ROLE_TO_FIRESTORE: Record<UserRole, FirestoreUserRole> = {
+  'Super Admin': 'super_admin',
+  Admin: 'admin',
+  'Event Manager': 'event_manager',
+  'Counter Operator': 'counter_operator',
+  Volunteer: 'volunteer',
+  Staff: 'staff',
+  Cleaner: 'cleaner',
+};
+
+const FIRESTORE_TO_ROLE: Record<string, UserRole> = {
+  super_admin: 'Super Admin',
+  'super admin': 'Super Admin',
+  admin: 'Admin',
+  event_manager: 'Event Manager',
+  'event manager': 'Event Manager',
+  counter_operator: 'Counter Operator',
+  'counter operator': 'Counter Operator',
+  volunteer: 'Volunteer',
+  staff: 'Staff',
+  cleaner: 'Cleaner',
+};
+
+export function toFirestoreRole(role: UserRole): FirestoreUserRole {
+  return ROLE_TO_FIRESTORE[role];
+}
+
+export function normalizeUserRole(rawRole: unknown): UserRole | null {
+  if (typeof rawRole !== 'string') return null;
+  const key = rawRole.trim().toLowerCase();
+  return FIRESTORE_TO_ROLE[key] ?? null;
+}
 
 export type TokenCategory =
   | 'Participant'
@@ -78,6 +119,19 @@ export interface UserProfile {
   role: UserRole;
   assignedCounterId?: string;
   isActive: boolean;
+  inviteId?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface AuthorizedUserInvite {
+  id: string;
+  email: string;
+  displayName: string;
+  role: UserRole;
+  assignedCounterId?: string;
+  isActive: boolean;
+  linkedUid?: string;
   createdAt: string;
   updatedAt?: string;
 }

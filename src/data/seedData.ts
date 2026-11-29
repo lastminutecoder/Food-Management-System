@@ -5,74 +5,7 @@ import {
   FoodToken,
   GuestQuota,
   SystemSettings,
-  UserProfile,
 } from '../types/fest';
-
-export const SEED_OPERATORS: UserProfile[] = [
-  {
-    uid: 'demo-super-admin',
-    email: '0802510405101022@baust.edu.bd',
-    displayName: 'Arifur Rahman (Super Admin)',
-    role: 'Super Admin',
-    assignedCounterId: 'cnt-main-a',
-    isActive: true,
-    createdAt: '2027-02-15T07:00:00.000Z',
-  },
-  {
-    uid: 'demo-admin',
-    email: 'admin.csefest@baust.edu.bd',
-    displayName: 'Prof. Dr. Nusrat Jahan (Admin)',
-    role: 'Admin',
-    assignedCounterId: 'cnt-main-a',
-    isActive: true,
-    createdAt: '2027-02-15T07:05:00.000Z',
-  },
-  {
-    uid: 'demo-manager',
-    email: 'manager.csefest@baust.edu.bd',
-    displayName: 'Tanvir Ahmed (Event Manager)',
-    role: 'Event Manager',
-    assignedCounterId: 'cnt-vip-c',
-    isActive: true,
-    createdAt: '2027-02-15T07:10:00.000Z',
-  },
-  {
-    uid: 'demo-operator',
-    email: 'counter1@baust.edu.bd',
-    displayName: 'Rakibul Islam (Counter Operator)',
-    role: 'Counter Operator',
-    assignedCounterId: 'cnt-main-a',
-    isActive: true,
-    createdAt: '2027-02-15T07:15:00.000Z',
-  },
-  {
-    uid: 'demo-volunteer',
-    email: 'volunteer.cse@baust.edu.bd',
-    displayName: 'Farhan Sadik (Volunteer)',
-    role: 'Volunteer',
-    assignedCounterId: 'cnt-hall-b',
-    isActive: true,
-    createdAt: '2027-02-15T07:20:00.000Z',
-  },
-  {
-    uid: 'demo-staff',
-    email: 'staff.mess@baust.edu.bd',
-    displayName: 'Md. Shafiqul Alam (Staff Lead)',
-    role: 'Staff',
-    assignedCounterId: 'cnt-staff-e',
-    isActive: true,
-    createdAt: '2027-02-15T07:25:00.000Z',
-  },
-  {
-    uid: 'demo-cleaner',
-    email: 'sanitation@baust.edu.bd',
-    displayName: 'Abdul Karim (Cleaner Supervisor)',
-    role: 'Cleaner',
-    assignedCounterId: 'cnt-staff-e',
-    isActive: true,
-    createdAt: '2027-02-15T07:30:00.000Z',
-  },
-];
 
 export const SEED_COUNTERS: Counter[] = [
   {
@@ -656,7 +589,7 @@ export const SEED_AUDIT_LOGS: AuditLog[] = [
     id: 'log-seed-1',
     eventType: 'LOGIN',
     severity: 'INFO',
-    actorUid: 'demo-super-admin',
+    actorUid: 'seed-super-admin',
     actorName: 'Arifur Rahman',
     actorRole: 'Super Admin',
     details: 'Command session initialized for BAUST National CSE Fest 2027 Food Operations.',

@@ -10,14 +10,64 @@
         "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "role": {
           "type": "string",
-          "enum": ["Super Admin", "Admin", "Event Manager", "Counter Operator", "Volunteer", "Staff", "Cleaner"]
+          "enum": [
+            "super_admin", "admin", "event_manager", "counter_operator", "volunteer", "staff", "cleaner",
+            "Super Admin", "Admin", "Event Manager", "Counter Operator", "Volunteer", "Staff", "Cleaner"
+          ]
         },
         "assignedCounterId": { "type": "string", "maxLength": 128 },
         "isActive": { "type": "boolean" },
+        "inviteId": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "email", "displayName", "role", "isActive", "createdAt"]
+    },
+    "SystemConfigSuperAdmin": {
+      "title": "SystemConfigSuperAdmin",
+      "description": "Immutable first-time Super Admin initialization lock document (zero PII).",
+      "type": "object",
+      "properties": {
+        "initialized": { "type": "boolean" },
+        "superAdminUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["initialized", "superAdminUid", "createdAt"]
+    },
+    "AuthorizedUserInvite": {
+      "title": "AuthorizedUserInvite",
+      "description": "Pre-registered staff authorization record keyed by email SHA-256 hash for Google Sign-In or account provisioning.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": {
+          "type": "string",
+          "enum": [
+            "super_admin", "admin", "event_manager", "counter_operator", "volunteer", "staff", "cleaner",
+            "Super Admin", "Admin", "Event Manager", "Counter Operator", "Volunteer", "Staff", "Cleaner"
+          ]
+        },
+        "assignedCounterId": { "type": "string", "maxLength": 128 },
+        "isActive": { "type": "boolean" },
+        "linkedUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "email", "displayName", "role", "isActive", "createdAt"]
+    },
+    "RegisteredEmailEntry": {
+      "title": "RegisteredEmailEntry",
+      "description": "Hashed email existence directory (zero PII) used to verify password reset eligibility before calling sendPasswordResetEmail.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "active", "createdAt"]
     },
     "Counter": {
       "title": "Counter",
@@ -182,7 +232,19 @@
   "firestore": {
     "/users/{uid}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "User profiles with PII isolation and RBAC role assignments."
+      "description": "User profiles with PII isolation and strict RBAC role assignments."
+    },
+    "/system_config/{configId}": {
+      "schema": { "$ref": "#/entities/SystemConfigSuperAdmin" },
+      "description": "Immutable first-run Super Admin lock flag (super_admin)."
+    },
+    "/authorized_users/{inviteId}": {
+      "schema": { "$ref": "#/entities/AuthorizedUserInvite" },
+      "description": "Staff/operator email-to-role allowlist managed by Super Admin / Admin."
+    },
+    "/registered_emails/{emailHash}": {
+      "schema": { "$ref": "#/entities/RegisteredEmailEntry" },
+      "description": "Hashed email allowlist for password reset verification."
     },
     "/counters/{counterId}": {
       "schema": { "$ref": "#/entities/Counter" },

@@ -1,5 +1,10 @@
-import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { deleteApp, initializeApp } from 'firebase/app';
+import {
+  createUserWithEmailAndPassword,
+  getAuth,
+  GoogleAuthProvider,
+  signOut,
+} from 'firebase/auth';
 import {
   doc,
   Firestore,
@@ -37,6 +42,24 @@ export const db = firestoreInstance;
 export const isFirestoreOfflinePersistenceEnabled = offlinePersistenceEnabled;
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
+
+export async function createStaffAuthUser(
+  email: string,
+  password: string
+): Promise<{ uid: string; email: string }> {
+  const secondaryName = `staff-provision-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const secondaryApp = initializeApp(firebaseConfig, secondaryName);
+  const secondaryAuth = getAuth(secondaryApp);
+  try {
+    const cred = await createUserWithEmailAndPassword(secondaryAuth, email, password);
+    const uid = cred.user.uid;
+    const normalizedEmail = (cred.user.email || email).trim().toLowerCase();
+    await signOut(secondaryAuth);
+    return { uid, email: normalizedEmail };
+  } finally {
+    await deleteApp(secondaryApp).catch(() => {});
+  }
+}
 
 export enum OperationType {
   CREATE = 'create',

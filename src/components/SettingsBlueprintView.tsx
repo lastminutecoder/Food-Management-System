@@ -9,7 +9,6 @@ import {
   KeyRound,
   Eye,
   EyeOff,
-  Lock,
   RefreshCw,
   UserPlus,
   Trash2,
@@ -19,15 +18,12 @@ import {
   HardDrive,
   Mail,
 } from 'lucide-react';
+import { useFest } from '../context/FestContext';
 import {
-  AdminOperatorAccountRow,
-  AdminRoleCredentialRow,
-  useFest,
-} from '../context/FestContext';
-import {
-  CREDENTIAL_ROLES,
-  PASSWORD_RESET_ROLES,
+  ALL_USER_ROLES,
+  AuthorizedUserInvite,
   ROLE_PERMISSIONS,
+  UserProfile,
   UserRole,
 } from '../types/fest';
 import { BDT_TIME_ZONE_LABEL, formatBdtDate } from '../utils/bdtTime';
@@ -75,20 +71,11 @@ export const SettingsBlueprintView: React.FC = () => {
     settings,
     updateSettings,
     resetDemoData,
-    hasCredentialSession,
-    isFirebaseMode,
-    authStatus,
-    bootstrapSuperAdmin,
-    unlockCredentialSession,
-    unlockWithFirebaseGoogle,
-    fetchRoleCredentials,
-    saveRoleCredential,
-    saveRoleRecoveryEmail,
-    createOperatorAccount,
-    updateOperatorAccount,
-    deleteOperatorAccount,
-    resetAllRoleCredentials,
-    authError,
+    fetchStaffDirectory,
+    registerStaffUser,
+    updateStaffUser,
+    removeStaffUser,
+    sendPasswordReset,
   } = useFest();
 
   const [activeTab, setActiveTab] = useState<'config' | 'credentials' | 'rbac' | 'blueprint'>(
@@ -127,121 +114,107 @@ export const SettingsBlueprintView: React.FC = () => {
     setGuestAuto(settings.allowGuestAutoVerify);
   }, [settings]);
 
-  // Role Credentials management state (Super Admin only)
-  const [credentialRows, setCredentialRows] = useState<AdminRoleCredentialRow[]>([]);
-  const [extraAccounts, setExtraAccounts] = useState<AdminOperatorAccountRow[]>([]);
-  const [gmailSmtpReady, setGmailSmtpReady] = useState(false);
-  const [gmailSenderAddress, setGmailSenderAddress] = useState<string | undefined>(undefined);
-  const [loadingCredentials, setLoadingCredentials] = useState(false);
-  const [draftIds, setDraftIds] = useState<Record<string, string>>({});
-  const [draftPasswords, setDraftPasswords] = useState<Record<string, string>>({});
-  const [draftEmails, setDraftEmails] = useState<Record<string, string>>({});
-  const [revealedRows, setRevealedRows] = useState<Record<string, boolean>>({});
-  const [savingRole, setSavingRole] = useState<string | null>(null);
-  const [savingEmailRole, setSavingEmailRole] = useState<string | null>(null);
+  // Authorized Staff & Role Access Directory (Super Admin only)
+  const [directoryUsers, setDirectoryUsers] = useState<UserProfile[]>([]);
+  const [directoryInvites, setDirectoryInvites] = useState<AuthorizedUserInvite[]>([]);
+  const [loadingDirectory, setLoadingDirectory] = useState(false);
+  const [directoryError, setDirectoryError] = useState<string | null>(null);
+
+  const [newUserRole, setNewUserRole] = useState<UserRole>('Counter Operator');
+  const [newUserName, setNewUserName] = useState('');
+  const [newUserEmail, setNewUserEmail] = useState('');
+  const [newUserCounterId, setNewUserCounterId] = useState('');
+  const [newUserPassword, setNewUserPassword] = useState('');
+  const [newUserShowPw, setNewUserShowPw] = useState(false);
+  const [newUserBusy, setNewUserBusy] = useState(false);
+  const [newUserFeedback, setNewUserFeedback] = useState<{ ok: boolean; text: string } | null>(
+    null
+  );
+
+  const [userDrafts, setUserDrafts] = useState<
+    Record<
+      string,
+      {
+        displayName: string;
+        role: UserRole;
+        assignedCounterId: string;
+        isActive: boolean;
+      }
+    >
+  >({});
+  const [inviteDrafts, setInviteDrafts] = useState<
+    Record<
+      string,
+      {
+        displayName: string;
+        role: UserRole;
+        assignedCounterId: string;
+        isActive: boolean;
+      }
+    >
+  >({});
+  const [rowBusyKey, setRowBusyKey] = useState<string | null>(null);
   const [rowFeedback, setRowFeedback] = useState<
     Record<string, { ok: boolean; text: string }>
   >({});
 
-  // Additional per-role account creation & edit state
-  const [newAccRole, setNewAccRole] = useState<UserRole>('Event Manager');
-  const [newAccName, setNewAccName] = useState('');
-  const [newAccLoginId, setNewAccLoginId] = useState('');
-  const [newAccEmail, setNewAccEmail] = useState('');
-  const [newAccCounterId, setNewAccCounterId] = useState('');
-  const [newAccPassword, setNewAccPassword] = useState('');
-  const [newAccShowPw, setNewAccShowPw] = useState(false);
-  const [newAccBusy, setNewAccBusy] = useState(false);
-  const [newAccFeedback, setNewAccFeedback] = useState<{ ok: boolean; text: string } | null>(null);
-
-  const [accDrafts, setAccDrafts] = useState<
-    Record<
-      string,
-      {
-        role: UserRole;
-        displayName: string;
-        loginId: string;
-        recoveryEmail: string;
-        assignedCounterId: string;
-        password: string;
-      }
-    >
-  >({});
-  const [accBusyId, setAccBusyId] = useState<string | null>(null);
-  const [accFeedback, setAccFeedback] = useState<Record<string, { ok: boolean; text: string }>>({});
-
-  // Inline unlock / bootstrap state if signed in via Google without server Bearer token
-  const [unlockId, setUnlockId] = useState('BAUST-SA-01');
-  const [unlockPassword, setUnlockPassword] = useState('');
-  const [unlockConfirm, setUnlockConfirm] = useState('');
-  const [unlockShowPw, setUnlockShowPw] = useState(false);
-  const [unlockBusy, setUnlockBusy] = useState(false);
-  const [unlockLocalError, setUnlockLocalError] = useState<string | null>(null);
-  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
-  const [resettingAll, setResettingAll] = useState(false);
-  const [resetFeedback, setResetFeedback] = useState<{ ok: boolean; text: string } | null>(null);
-
   const canManageCredentials = currentUser?.role === 'Super Admin';
   const canEdit = currentUser?.role === 'Super Admin' || currentUser?.role === 'Admin';
   const canEditBranding = canEdit || currentUser?.role === 'Event Manager';
-  const needsBootstrap = Boolean(authStatus?.needsBootstrap);
 
-  const loadCredentials = useCallback(async () => {
-    if (!canManageCredentials || !hasCredentialSession) return;
-    setLoadingCredentials(true);
+  const loadDirectory = useCallback(async () => {
+    if (!canManageCredentials) return;
+    setLoadingDirectory(true);
+    setDirectoryError(null);
     try {
-      const { credentials: list, accounts, emailConfigured, senderEmail } =
-        await fetchRoleCredentials();
-      setCredentialRows(list);
-      setExtraAccounts(accounts);
-      setGmailSmtpReady(emailConfigured);
-      setGmailSenderAddress(senderEmail);
-      const nextIds: Record<string, string> = {};
-      const nextEmails: Record<string, string> = {};
-      for (const item of list) {
-        nextIds[item.role] = item.loginId;
-        if (PASSWORD_RESET_ROLES.includes(item.role)) {
-          nextEmails[item.role] = item.recoveryEmail || '';
-        }
+      const res = await fetchStaffDirectory();
+      if (res.error) {
+        setDirectoryError(res.error);
       }
-      setDraftIds(nextIds);
-      setDraftEmails(nextEmails);
-      const nextDrafts: Record<
+      setDirectoryUsers(res.users);
+      setDirectoryInvites(res.invites);
+
+      const nextUserDrafts: Record<
         string,
-        {
-          role: UserRole;
-          displayName: string;
-          loginId: string;
-          recoveryEmail: string;
-          assignedCounterId: string;
-          password: string;
-        }
+        { displayName: string; role: UserRole; assignedCounterId: string; isActive: boolean }
       > = {};
-      for (const acc of accounts) {
-        nextDrafts[acc.accountId] = {
-          role: acc.role,
-          displayName: acc.displayName,
-          loginId: acc.loginId,
-          recoveryEmail: acc.recoveryEmail || '',
-          assignedCounterId: acc.assignedCounterId || '',
-          password: '',
+      for (const u of res.users) {
+        nextUserDrafts[u.uid] = {
+          displayName: u.displayName,
+          role: u.role,
+          assignedCounterId: u.assignedCounterId || '',
+          isActive: u.isActive,
         };
       }
-      setAccDrafts(nextDrafts);
+      setUserDrafts(nextUserDrafts);
+
+      const nextInviteDrafts: Record<
+        string,
+        { displayName: string; role: UserRole; assignedCounterId: string; isActive: boolean }
+      > = {};
+      for (const inv of res.invites) {
+        nextInviteDrafts[inv.id] = {
+          displayName: inv.displayName,
+          role: inv.role,
+          assignedCounterId: inv.assignedCounterId || '',
+          isActive: inv.isActive,
+        };
+      }
+      setInviteDrafts(nextInviteDrafts);
     } finally {
-      setLoadingCredentials(false);
+      setLoadingDirectory(false);
     }
-  }, [canManageCredentials, hasCredentialSession, fetchRoleCredentials]);
+  }, [canManageCredentials, fetchStaffDirectory]);
 
   useEffect(() => {
     if (activeTab === 'credentials' && !canManageCredentials) {
       setActiveTab('config');
       return;
     }
-    if (activeTab === 'credentials' && canManageCredentials && hasCredentialSession) {
-      void loadCredentials();
+    if (activeTab === 'credentials' && canManageCredentials) {
+      void loadDirectory();
     }
-  }, [activeTab, canManageCredentials, hasCredentialSession, loadCredentials]);
+  }, [activeTab, canManageCredentials, loadDirectory]);
 
   if (!currentUser) return null;
 
@@ -304,144 +277,7 @@ export const SettingsBlueprintView: React.FC = () => {
     setTimeout(() => setCopiedSql(false), 2000);
   };
 
-  const handleUnlockOrBootstrap = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setUnlockLocalError(null);
-
-    const cleanId = unlockId.trim();
-    if (cleanId.length < 3) {
-      setUnlockLocalError('Super Admin ID must be at least 3 characters.');
-      return;
-    }
-    if (!unlockPassword) {
-      setUnlockLocalError('Enter password.');
-      return;
-    }
-
-    if (needsBootstrap) {
-      if (unlockPassword.length < 8) {
-        setUnlockLocalError('Password must be at least 8 characters.');
-        return;
-      }
-      if (unlockPassword !== unlockConfirm) {
-        setUnlockLocalError('Password and confirmation do not match.');
-        return;
-      }
-    }
-
-    setUnlockBusy(true);
-    try {
-      const ok = needsBootstrap
-        ? await bootstrapSuperAdmin({ loginId: cleanId, password: unlockPassword })
-        : await unlockCredentialSession(cleanId, unlockPassword);
-      if (ok) {
-        setUnlockPassword('');
-        setUnlockConfirm('');
-      }
-    } finally {
-      setUnlockBusy(false);
-    }
-  };
-
-  const handleSaveRoleRow = async (role: UserRole) => {
-    const loginId = (draftIds[role] || '').trim();
-    const password = draftPasswords[role] || '';
-    const isResetEligible = PASSWORD_RESET_ROLES.includes(role);
-    const recoveryEmail = isResetEligible ? (draftEmails[role] || '').trim() : undefined;
-
-    if (loginId.length < 3) {
-      setRowFeedback((prev) => ({
-        ...prev,
-        [role]: { ok: false, text: 'Login ID must be at least 3 characters.' },
-      }));
-      return;
-    }
-    if (password.length < 8) {
-      setRowFeedback((prev) => ({
-        ...prev,
-        [role]: { ok: false, text: 'Enter a new password (min 8 characters) to update.' },
-      }));
-      return;
-    }
-
-    setSavingRole(role);
-    setRowFeedback((prev) => {
-      const next = { ...prev };
-      delete next[role];
-      return next;
-    });
-
-    try {
-      const result = await saveRoleCredential({
-        role,
-        loginId,
-        password,
-        ...(isResetEligible ? { recoveryEmail } : {}),
-      });
-      if (!result.ok || !result.item) {
-        setRowFeedback((prev) => ({
-          ...prev,
-          [role]: { ok: false, text: result.error || 'Could not update credentials.' },
-        }));
-        return;
-      }
-      const savedItem = result.item;
-      setCredentialRows((prev) =>
-        prev.map((row) => (row.role === role ? savedItem : row))
-      );
-      if (isResetEligible) {
-        setDraftEmails((prev) => ({ ...prev, [role]: savedItem.recoveryEmail || '' }));
-      }
-      setDraftPasswords((prev) => ({ ...prev, [role]: '' }));
-      setRowFeedback((prev) => ({
-        ...prev,
-        [role]: { ok: true, text: `Saved ID "${savedItem.loginId}" and password.` },
-      }));
-    } finally {
-      setSavingRole(null);
-    }
-  };
-
-  const handleSaveRecoveryEmail = async (role: UserRole) => {
-    if (!PASSWORD_RESET_ROLES.includes(role)) return;
-    const recoveryEmail = (draftEmails[role] || '').trim();
-
-    setSavingEmailRole(role);
-    setRowFeedback((prev) => {
-      const next = { ...prev };
-      delete next[role];
-      return next;
-    });
-
-    try {
-      const result = await saveRoleRecoveryEmail({ role, recoveryEmail });
-      if (!result.ok || !result.item) {
-        setRowFeedback((prev) => ({
-          ...prev,
-          [role]: { ok: false, text: result.error || 'Could not save recovery Gmail.' },
-        }));
-        return;
-      }
-      const savedItem = result.item;
-      setCredentialRows((prev) =>
-        prev.map((row) => (row.role === role ? savedItem : row))
-      );
-      setDraftEmails((prev) => ({ ...prev, [role]: savedItem.recoveryEmail || '' }));
-      setRowFeedback((prev) => ({
-        ...prev,
-        [role]: {
-          ok: true,
-          text: savedItem.recoveryEmail
-            ? `Recovery Gmail saved: ${savedItem.recoveryEmail}`
-            : 'Recovery Gmail cleared.',
-        },
-      }));
-    } finally {
-      setSavingEmailRole(null);
-    }
-  };
-
-  const rolesList: UserRole[] = CREDENTIAL_ROLES;
+  const rolesList: UserRole[] = ALL_USER_ROLES;
 
   return (
     <div className="space-y-6">
@@ -450,7 +286,7 @@ export const SettingsBlueprintView: React.FC = () => {
           System Settings, RBAC &amp; PostgreSQL Blueprint
         </h1>
         <p className="text-sm text-slate-600 mt-0.5">
-          Configure event quotas, duplicate protection rules, role ID &amp; password access, and
+          Configure event quotas, duplicate protection rules, authorized Firebase user roles, and
           inspect the PostgreSQL 3NF schema &amp; deployment blueprint.
         </p>
       </div>
@@ -476,7 +312,7 @@ export const SettingsBlueprintView: React.FC = () => {
                 : 'text-slate-600'
             }`}
           >
-            Role Credentials (ID &amp; Pass)
+            User &amp; Role Access
           </button>
         )}
         <button
@@ -820,733 +656,475 @@ export const SettingsBlueprintView: React.FC = () => {
               <KeyRound className="w-4 h-4 text-emerald-700" />
               <div>
                 <h2 className="text-base font-semibold text-slate-900">
-                  Role Access Control (ID &amp; Password Management)
+                  Authorized Staff &amp; Role Management (Firestore RBAC)
                 </h2>
                 <p className="text-xs text-slate-600 mt-0.5">
-                  Assign unique Operator IDs and passwords for Super Admin, Admin, and Event Manager
-                  (with multiple named accounts per role).
+                  Register authorized staff accounts with Email &amp; Password or authorize Google
+                  Sign-In emails. Only accounts explicitly listed here can access the system.
                 </p>
               </div>
             </div>
-            {hasCredentialSession && (
-              <div className="flex flex-wrap items-center gap-2">
-                {!confirmResetOpen ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConfirmResetOpen(true);
-                      setResetFeedback(null);
-                    }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-red-300 bg-red-50 rounded-md text-xs font-medium text-red-800 hover:bg-red-100 cursor-pointer whitespace-nowrap"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    Reset All Credentials
-                  </button>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={resettingAll}
-                      onClick={async () => {
-                        setResettingAll(true);
-                        try {
-                          const res = await resetAllRoleCredentials();
-                          if (res.ok) {
-                            setConfirmResetOpen(false);
-                            setDraftPasswords({});
-                            setRowFeedback({});
-                            setResetFeedback({
-                              ok: true,
-                              text: 'All role credentials cleared. Assign new IDs & passwords below or sign out for first-run setup.',
-                            });
-                            await loadCredentials();
-                          } else {
-                            setResetFeedback({
-                              ok: false,
-                              text: res.error || 'Failed to reset credentials.',
-                            });
-                          }
-                        } finally {
-                          setResettingAll(false);
-                        }
-                      }}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-red-700 text-white rounded-md text-xs font-medium hover:bg-red-800 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-                    >
-                      {resettingAll ? 'Resetting...' : 'Confirm Reset All'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmResetOpen(false)}
-                      className="px-2.5 py-1.5 border border-slate-300 rounded-md text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                )}
-                <button
-                  type="button"
-                  onClick={() => void loadCredentials()}
-                  disabled={loadingCredentials}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-300 rounded-md text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  Refresh
-                </button>
-              </div>
-            )}
+            <button
+              type="button"
+              onClick={() => void loadDirectory()}
+              disabled={loadingDirectory}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-300 rounded-md text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              Refresh Directory
+            </button>
           </div>
 
-          {resetFeedback && (
-            <div
-              role="status"
-              className={`mx-5 mt-4 p-3 rounded-md border text-xs ${
-                resetFeedback.ok
-                  ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                  : 'bg-red-50 border-red-200 text-red-800'
-              }`}
-            >
-              {resetFeedback.text}
-            </div>
-          )}
+          <div className="p-5 space-y-6">
+            {directoryError && (
+              <div
+                role="alert"
+                className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-800"
+              >
+                {directoryError}
+              </div>
+            )}
 
-          {!hasCredentialSession ? (
-            <div className="p-6 max-w-lg">
-              <div className="flex items-start gap-2.5 mb-4 text-xs text-slate-700 leading-relaxed">
-                <Lock className="w-4 h-4 text-slate-700 shrink-0 mt-0.5" />
-                <span>
-                  {needsBootstrap
-                    ? 'Initialize a Super Admin ID and password first to enable credential management for Admin and Event Manager accounts.'
-                    : 'Verify your Super Admin ID and password — or use your signed-in Google Super Admin account — to view, reset, or rotate role credentials.'}
-                </span>
+            {/* Register Staff / Operator Account Form */}
+            <div className="space-y-3">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                  <UserPlus className="w-4 h-4 text-emerald-700" />
+                  Register Authorized User
+                </h3>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Provide an initial password (&ge; 6 characters) to create a Firebase Email/Password
+                  login immediately, or leave Password blank to authorize the user for Google
+                  Sign-In.
+                </p>
               </div>
 
-              {isFirebaseMode && (
-                <div className="mb-5">
-                  <button
-                    type="button"
-                    disabled={unlockBusy}
-                    onClick={async () => {
-                      setUnlockBusy(true);
-                      setUnlockLocalError(null);
-                      try {
-                        await unlockWithFirebaseGoogle();
-                      } finally {
-                        setUnlockBusy(false);
-                      }
-                    }}
-                    className="inline-flex items-center gap-2 px-4 py-2 bg-[#0A192F] text-white text-xs font-medium rounded-md hover:bg-slate-800 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-                  >
-                    <KeyRound className="w-3.5 h-3.5 text-emerald-400" />
-                    Unlock with Signed-In Google Super Admin
-                  </button>
-                </div>
-              )}
-
-              {(unlockLocalError || authError) && (
-                <div
-                  role="alert"
-                  className="mb-4 p-3 bg-red-50 border border-red-200 rounded-md text-xs text-red-800"
-                >
-                  {unlockLocalError || authError}
-                </div>
-              )}
-
-              <form onSubmit={(e) => void handleUnlockOrBootstrap(e)} className="space-y-3.5">
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setNewUserFeedback(null);
+                  setNewUserBusy(true);
+                  try {
+                    const res = await registerStaffUser({
+                      role: newUserRole,
+                      displayName: newUserName,
+                      email: newUserEmail,
+                      password: newUserPassword || undefined,
+                      assignedCounterId: newUserCounterId || undefined,
+                    });
+                    if (!res.ok) {
+                      setNewUserFeedback({
+                        ok: false,
+                        text: res.error || 'Could not register user.',
+                      });
+                      return;
+                    }
+                    const modeLabel = newUserPassword
+                      ? 'Email/Password account created'
+                      : 'Google Sign-In allowlist added';
+                    setNewUserFeedback({
+                      ok: true,
+                      text: `${modeLabel} for ${newUserEmail.trim().toLowerCase()} (${newUserRole}).`,
+                    });
+                    setNewUserName('');
+                    setNewUserEmail('');
+                    setNewUserPassword('');
+                    setNewUserCounterId('');
+                    await loadDirectory();
+                  } finally {
+                    setNewUserBusy(false);
+                  }
+                }}
+                className="grid grid-cols-1 md:grid-cols-6 gap-3 items-end bg-slate-50 border border-slate-200 rounded-md p-4"
+              >
                 <div>
-                  <label
-                    htmlFor="unlock-sa-id"
-                    className="block text-xs font-medium text-slate-700 mb-1"
+                  <label htmlFor="new-user-role" className="block text-xs font-medium text-slate-700 mb-1">
+                    Assigned Role *
+                  </label>
+                  <select
+                    id="new-user-role"
+                    value={newUserRole}
+                    onChange={(e) => setNewUserRole(e.target.value as UserRole)}
+                    className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded text-xs text-slate-900"
                   >
-                    Super Admin ID
+                    {rolesList.map((r) => (
+                      <option key={r} value={r}>
+                        {r}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="new-user-name" className="block text-xs font-medium text-slate-700 mb-1">
+                    Full Name *
                   </label>
                   <input
-                    id="unlock-sa-id"
+                    id="new-user-name"
                     type="text"
-                    value={unlockId}
+                    required
+                    value={newUserName}
                     onChange={(e) => {
-                      setUnlockId(e.target.value);
-                      setUnlockLocalError(null);
+                      setNewUserName(e.target.value);
+                      if (newUserFeedback) setNewUserFeedback(null);
                     }}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-md text-sm font-mono"
+                    placeholder="e.g. Md. Hasan Ali"
+                    className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded text-xs text-slate-900"
                   />
                 </div>
                 <div>
-                  <label
-                    htmlFor="unlock-sa-pw"
-                    className="block text-xs font-medium text-slate-700 mb-1"
+                  <label htmlFor="new-user-email" className="block text-xs font-medium text-slate-700 mb-1">
+                    Email Address *
+                  </label>
+                  <input
+                    id="new-user-email"
+                    type="email"
+                    required
+                    value={newUserEmail}
+                    onChange={(e) => {
+                      setNewUserEmail(e.target.value);
+                      if (newUserFeedback) setNewUserFeedback(null);
+                    }}
+                    placeholder="staff@institution.edu"
+                    className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded text-xs text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="new-user-ctr" className="block text-xs font-medium text-slate-700 mb-1">
+                    Assigned Counter
+                  </label>
+                  <select
+                    id="new-user-ctr"
+                    value={newUserCounterId}
+                    onChange={(e) => setNewUserCounterId(e.target.value)}
+                    className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded text-xs text-slate-900"
                   >
-                    {needsBootstrap ? 'New Super Admin Password (min 8 chars)' : 'Password'}
+                    <option value="">Any / Unassigned</option>
+                    {counters.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.code} · {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="new-user-pw" className="block text-xs font-medium text-slate-700 mb-1">
+                    Password (Optional)
                   </label>
                   <div className="relative">
                     <input
-                      id="unlock-sa-pw"
-                      type={unlockShowPw ? 'text' : 'password'}
-                      value={unlockPassword}
-                      onChange={(e) => {
-                        setUnlockPassword(e.target.value);
-                        setUnlockLocalError(null);
-                      }}
-                      className="w-full pl-3 pr-10 py-2 border border-slate-300 rounded-md text-sm"
+                      id="new-user-pw"
+                      type={newUserShowPw ? 'text' : 'password'}
+                      value={newUserPassword}
+                      onChange={(e) => setNewUserPassword(e.target.value)}
+                      placeholder="Blank = Google Sign-In"
+                      className="w-full pl-2.5 pr-8 py-2 bg-white border border-slate-300 rounded text-xs text-slate-900"
                     />
                     <button
                       type="button"
-                      onClick={() => setUnlockShowPw((prev) => !prev)}
-                      aria-label={unlockShowPw ? 'Hide password' : 'Show password'}
-                      className="absolute inset-y-0 right-0 px-3 flex items-center text-slate-500 hover:text-slate-700 cursor-pointer"
+                      onClick={() => setNewUserShowPw((p) => !p)}
+                      aria-label={newUserShowPw ? 'Hide password' : 'Show password'}
+                      className="absolute inset-y-0 right-0 px-2 flex items-center text-slate-500 cursor-pointer"
                     >
-                      {unlockShowPw ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      {newUserShowPw ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                     </button>
                   </div>
                 </div>
-                {needsBootstrap && (
-                  <div>
-                    <label
-                      htmlFor="unlock-sa-confirm"
-                      className="block text-xs font-medium text-slate-700 mb-1"
-                    >
-                      Confirm Password
-                    </label>
-                    <input
-                      id="unlock-sa-confirm"
-                      type={unlockShowPw ? 'text' : 'password'}
-                      value={unlockConfirm}
-                      onChange={(e) => {
-                        setUnlockConfirm(e.target.value);
-                        setUnlockLocalError(null);
-                      }}
-                      className="w-full px-3 py-2 border border-slate-300 rounded-md text-sm"
-                    />
-                  </div>
-                )}
-                <button
-                  type="submit"
-                  disabled={unlockBusy}
-                  className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-700 text-white text-xs font-medium rounded-md hover:bg-emerald-800 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-                >
-                  {unlockBusy
-                    ? 'Verifying...'
-                    : needsBootstrap
-                    ? 'Initialize Super Admin'
-                    : 'Unlock Role Credentials'}
-                </button>
-              </form>
-            </div>
-          ) : loadingCredentials && credentialRows.length === 0 ? (
-            <div className="p-6 text-xs text-slate-600">Loading role credential status...</div>
-          ) : (
-            <div className="overflow-x-auto">
-              {/* Live Gmail Password Reset Delivery Banner */}
-              <div
-                className={`mx-5 mt-4 mb-3 p-3.5 rounded-md border text-xs flex flex-wrap items-center justify-between gap-3 ${
-                  gmailSmtpReady
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                    : 'bg-amber-50 border-amber-200 text-amber-900'
-                }`}
-              >
-                <div className="flex items-start gap-2.5">
-                  <Mail className="w-4 h-4 shrink-0 mt-0.5" />
-                  <div>
-                    <p className="font-semibold">
-                      Live Gmail Forgot-Password Delivery:{' '}
-                      {gmailSmtpReady ? 'Active' : 'Not Configured'}
-                    </p>
-                    <p className="mt-0.5 leading-relaxed">
-                      {gmailSmtpReady
-                        ? `Password reset links for Super Admin & Admin accounts are dispatched live via Gmail SMTP (${gmailSenderAddress || 'configured sender'}).`
-                        : 'Set GMAIL_USER and GMAIL_APP_PASSWORD (16-char Gmail App Password) in your Environment Secrets to send live password reset emails.'}
-                    </p>
-                  </div>
+                <div>
+                  <button
+                    type="submit"
+                    disabled={newUserBusy}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-emerald-700 text-white text-xs font-medium rounded hover:bg-emerald-800 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    {newUserBusy ? 'Registering...' : 'Register User'}
+                  </button>
                 </div>
-                <span className="font-mono text-[11px] font-medium px-2 py-1 rounded bg-white/80 border border-current/15 whitespace-nowrap">
-                  SA &amp; Admin Only
-                </span>
-              </div>
+              </form>
 
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                    <th className="py-3 px-4">Role &amp; Operator Profile</th>
-                    <th className="py-3 px-4">Access Status</th>
-                    <th className="py-3 px-4">Login ID</th>
-                    <th className="py-3 px-4">Recovery Gmail (SA &amp; Admin Only)</th>
-                    <th className="py-3 px-4">Set / Rotate Password</th>
-                    <th className="py-3 px-4 text-right">Action</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200">
-                  {credentialRows.map((row) => {
-                    const isEnv = row.source === 'env';
-                    const isRevealed = Boolean(revealedRows[row.role]);
-                    const isResetEligible = PASSWORD_RESET_ROLES.includes(row.role);
-                    const fb = rowFeedback[row.role];
-                    return (
-                      <tr key={row.role} className="align-top">
-                        <td className="py-3 px-4">
-                          <div className="font-semibold text-slate-900">{row.role}</div>
-                          <div className="text-slate-500 mt-0.5">{row.displayName}</div>
-                        </td>
-                        <td className="py-3 px-4">
-                          <div
-                            className={`font-medium ${
-                              row.configured ? 'text-emerald-700' : 'text-amber-700'
-                            }`}
-                          >
-                            {isEnv
-                              ? 'Active (Env Secret · Editable)'
-                              : row.configured
-                              ? 'Configured (Active)'
-                              : 'Locked (No Password)'}
-                          </div>
-                          {row.updatedAt && (
-                            <div className="text-slate-500 font-mono tabular-nums mt-0.5">
-                              {formatBdtDate(row.updatedAt)}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-3 px-4">
-                          <input
-                            type="text"
-                            aria-label={`${row.role} Login ID`}
-                            value={draftIds[row.role] ?? row.loginId}
-                            onChange={(e) =>
-                              setDraftIds((prev) => ({ ...prev, [row.role]: e.target.value }))
-                            }
-                            className="w-36 px-2.5 py-1.5 border border-slate-300 rounded text-xs font-mono text-slate-900"
-                          />
-                        </td>
-                        <td className="py-3 px-4">
-                          {isResetEligible ? (
-                            <div className="flex items-center gap-1.5">
+              {newUserFeedback && (
+                <p
+                  role="status"
+                  className={`text-xs ${newUserFeedback.ok ? 'text-emerald-700' : 'text-red-700'}`}
+                >
+                  {newUserFeedback.text}
+                </p>
+              )}
+            </div>
+
+            {/* Active Users Table */}
+            <div className="space-y-2.5">
+              <h3 className="text-sm font-semibold text-slate-900">
+                Registered Users ({directoryUsers.length})
+              </h3>
+              {loadingDirectory && directoryUsers.length === 0 ? (
+                <p className="text-xs text-slate-500">Loading registered Firestore users...</p>
+              ) : (
+                <div className="overflow-x-auto border border-slate-200 rounded-md">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                        <th className="py-2.5 px-3">Email</th>
+                        <th className="py-2.5 px-3">Full Name</th>
+                        <th className="py-2.5 px-3">Role</th>
+                        <th className="py-2.5 px-3">Counter</th>
+                        <th className="py-2.5 px-3">Status</th>
+                        <th className="py-2.5 px-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {directoryUsers.map((u) => {
+                        const isSelf = u.uid === currentUser.uid;
+                        const draft = userDrafts[u.uid] || {
+                          displayName: u.displayName,
+                          role: u.role,
+                          assignedCounterId: u.assignedCounterId || '',
+                          isActive: u.isActive,
+                        };
+                        const fb = rowFeedback[u.uid];
+                        const isBusy = rowBusyKey === u.uid;
+                        return (
+                          <tr key={u.uid} className="align-top">
+                            <td className="py-2.5 px-3">
+                              <div className="font-medium text-slate-900">{u.email}</div>
+                              {u.createdAt && (
+                                <div className="text-[11px] text-slate-500 font-mono mt-0.5">
+                                  Added {formatBdtDate(u.createdAt)}
+                                </div>
+                              )}
+                              {isSelf && (
+                                <span className="inline-block mt-1 px-1.5 py-0.5 bg-emerald-50 border border-emerald-200 rounded text-[10px] font-semibold text-emerald-800">
+                                  Current Session
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3">
                               <input
-                                type="email"
-                                aria-label={`${row.role} Recovery Gmail`}
-                                value={draftEmails[row.role] ?? row.recoveryEmail ?? ''}
+                                type="text"
+                                aria-label={`Name for ${u.email}`}
+                                value={draft.displayName}
                                 onChange={(e) =>
-                                  setDraftEmails((prev) => ({
+                                  setUserDrafts((prev) => ({
                                     ...prev,
-                                    [row.role]: e.target.value,
+                                    [u.uid]: { ...draft, displayName: e.target.value },
                                   }))
                                 }
-                                placeholder="admin@gmail.com"
-                                className="w-52 px-2.5 py-1.5 border border-slate-300 rounded text-xs text-slate-900"
+                                className="w-40 px-2 py-1.5 border border-slate-300 rounded text-xs"
                               />
-                              <button
-                                type="button"
-                                aria-label={`Save ${row.role} Recovery Gmail`}
-                                disabled={savingEmailRole === row.role}
-                                onClick={() => void handleSaveRecoveryEmail(row.role)}
-                                className="px-2 py-1.5 border border-slate-300 bg-white text-slate-700 text-[11px] font-medium rounded hover:bg-slate-50 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                              >
-                                {savingEmailRole === row.role ? 'Saving...' : 'Save Email'}
-                              </button>
-                            </div>
-                          ) : (
-                            <span className="inline-block py-1.5 text-[11px] text-slate-400">
-                              Not available (SA &amp; Admin only)
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4">
-                          <div className="relative w-44">
-                            <input
-                              type={isRevealed ? 'text' : 'password'}
-                              aria-label={`${row.role} New Password`}
-                              value={draftPasswords[row.role] ?? ''}
-                              onChange={(e) =>
-                                setDraftPasswords((prev) => ({
-                                  ...prev,
-                                  [row.role]: e.target.value,
-                                }))
-                              }
-                              placeholder="Min 8 characters"
-                              className="w-full pl-2.5 pr-8 py-1.5 border border-slate-300 rounded text-xs text-slate-900"
-                            />
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setRevealedRows((prev) => ({
-                                  ...prev,
-                                  [row.role]: !prev[row.role],
-                                }))
-                              }
-                              aria-label={isRevealed ? 'Hide password' : 'Show password'}
-                              className="absolute inset-y-0 right-0 px-2 flex items-center text-slate-500 hover:text-slate-700 cursor-pointer"
-                            >
-                              {isRevealed ? (
-                                <EyeOff className="w-3.5 h-3.5" />
-                              ) : (
-                                <Eye className="w-3.5 h-3.5" />
-                              )}
-                            </button>
-                          </div>
-                          {fb && (
-                            <p
-                              className={`mt-1 text-xs ${
-                                fb.ok ? 'text-emerald-700' : 'text-red-700'
-                              }`}
-                            >
-                              {fb.text}
-                            </p>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-right">
-                          <button
-                            type="button"
-                            disabled={savingRole === row.role}
-                            onClick={() => void handleSaveRoleRow(row.role)}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0A192F] text-white text-xs font-medium rounded hover:bg-slate-800 disabled:opacity-50 cursor-pointer whitespace-nowrap"
-                          >
-                            <Save className="w-3.5 h-3.5" />
-                            {savingRole === row.role ? 'Saving...' : 'Save ID & Pass'}
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-              <div className="px-5 py-3 bg-slate-50 border-t border-slate-200 text-xs text-slate-600">
-                Passwords are stored as salted scrypt hashes on the server. Recovery Gmail reset is
-                restricted exclusively to Super Admin and Admin accounts.
-              </div>
-
-              {/* Additional Per-Role Operator Accounts (Multiple Staffs, Event Managers, etc.) */}
-              <div className="border-t border-slate-200 px-5 py-5 space-y-5">
-                <div>
-                  <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                    <UserPlus className="w-4 h-4 text-emerald-700" />
-                    Multiple Super Admin, Admin &amp; Event Manager Accounts
-                  </h3>
-                  <p className="text-xs text-slate-600 mt-0.5">
-                    Add multiple operators under Super Admin, Admin, or Event Manager. Each person
-                    must have a unique Operator Name and unique Login ID.
-                  </p>
-                </div>
-
-                <form
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    setNewAccFeedback(null);
-                    setNewAccBusy(true);
-                    try {
-                      const canHaveEmail = PASSWORD_RESET_ROLES.includes(newAccRole);
-                      const res = await createOperatorAccount({
-                        role: newAccRole,
-                        displayName: newAccName,
-                        loginId: newAccLoginId,
-                        password: newAccPassword,
-                        ...(canHaveEmail && newAccEmail.trim()
-                          ? { recoveryEmail: newAccEmail.trim() }
-                          : {}),
-                        assignedCounterId: newAccCounterId || undefined,
-                      });
-                      if (!res.ok || !res.account) {
-                        setNewAccFeedback({
-                          ok: false,
-                          text: res.error || 'Could not create account.',
-                        });
-                        return;
-                      }
-                      const created = res.account;
-                      setNewAccName('');
-                      setNewAccLoginId('');
-                      setNewAccEmail('');
-                      setNewAccPassword('');
-                      setNewAccFeedback({
-                        ok: true,
-                        text: `Added ${created.role} login "${created.loginId}" for ${created.displayName}.`,
-                      });
-                      await loadCredentials();
-                    } finally {
-                      setNewAccBusy(false);
-                    }
-                  }}
-                  className="grid grid-cols-1 md:grid-cols-7 gap-3 items-end bg-slate-50 border border-slate-200 rounded-md p-4"
-                >
-                  <div>
-                    <label htmlFor="new-acc-role" className="block text-xs font-medium text-slate-700 mb-1">
-                      Role
-                    </label>
-                    <select
-                      id="new-acc-role"
-                      value={newAccRole}
-                      onChange={(e) => {
-                        const nextRole = e.target.value as UserRole;
-                        setNewAccRole(nextRole);
-                        if (!PASSWORD_RESET_ROLES.includes(nextRole)) {
-                          setNewAccEmail('');
-                        }
-                      }}
-                      className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded text-xs text-slate-900"
-                    >
-                      {rolesList.map((r) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor="new-acc-name" className="block text-xs font-medium text-slate-700 mb-1">
-                      Full Name *
-                    </label>
-                    <input
-                      id="new-acc-name"
-                      type="text"
-                      required
-                      value={newAccName}
-                      onChange={(e) => {
-                        setNewAccName(e.target.value);
-                        if (newAccFeedback) setNewAccFeedback(null);
-                      }}
-                      placeholder="e.g. Md. Hasan Ali"
-                      className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded text-xs text-slate-900"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="new-acc-id" className="block text-xs font-medium text-slate-700 mb-1">
-                      Login ID *
-                    </label>
-                    <input
-                      id="new-acc-id"
-                      type="text"
-                      required
-                      value={newAccLoginId}
-                      onChange={(e) => {
-                        setNewAccLoginId(e.target.value);
-                        if (newAccFeedback) setNewAccFeedback(null);
-                      }}
-                      placeholder="BAUST-MGR-02"
-                      className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded text-xs font-mono text-slate-900"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="new-acc-email" className="block text-xs font-medium text-slate-700 mb-1">
-                      Recovery Gmail {PASSWORD_RESET_ROLES.includes(newAccRole) ? '' : '(SA/Admin)'}
-                    </label>
-                    <input
-                      id="new-acc-email"
-                      type="email"
-                      disabled={!PASSWORD_RESET_ROLES.includes(newAccRole)}
-                      value={newAccEmail}
-                      onChange={(e) => {
-                        setNewAccEmail(e.target.value);
-                        if (newAccFeedback) setNewAccFeedback(null);
-                      }}
-                      placeholder={
-                        PASSWORD_RESET_ROLES.includes(newAccRole)
-                          ? 'admin@gmail.com'
-                          : 'N/A (Event Manager)'
-                      }
-                      className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded text-xs text-slate-900 disabled:bg-slate-100 disabled:text-slate-400"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="new-acc-ctr" className="block text-xs font-medium text-slate-700 mb-1">
-                      Counter
-                    </label>
-                    <select
-                      id="new-acc-ctr"
-                      value={newAccCounterId}
-                      onChange={(e) => setNewAccCounterId(e.target.value)}
-                      className="w-full px-2.5 py-2 bg-white border border-slate-300 rounded text-xs text-slate-900"
-                    >
-                      <option value="">Default Counter</option>
-                      {counters.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.code} · {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label htmlFor="new-acc-pw" className="block text-xs font-medium text-slate-700 mb-1">
-                      Password *
-                    </label>
-                    <div className="relative">
-                      <input
-                        id="new-acc-pw"
-                        type={newAccShowPw ? 'text' : 'password'}
-                        required
-                        value={newAccPassword}
-                        onChange={(e) => setNewAccPassword(e.target.value)}
-                        placeholder="Min 8 chars"
-                        className="w-full pl-2.5 pr-8 py-2 bg-white border border-slate-300 rounded text-xs text-slate-900"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setNewAccShowPw((p) => !p)}
-                        aria-label={newAccShowPw ? 'Hide new account password' : 'Show new account password'}
-                        className="absolute inset-y-0 right-0 px-2 flex items-center text-slate-500 cursor-pointer"
-                      >
-                        {newAccShowPw ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                      </button>
-                    </div>
-                  </div>
-                  <div>
-                    <button
-                      type="submit"
-                      disabled={newAccBusy}
-                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-emerald-700 text-white text-xs font-medium rounded hover:bg-emerald-800 disabled:opacity-60 cursor-pointer whitespace-nowrap"
-                    >
-                      <UserPlus className="w-3.5 h-3.5" />
-                      {newAccBusy ? 'Adding...' : 'Add Account'}
-                    </button>
-                  </div>
-                </form>
-
-                {newAccFeedback && (
-                  <p
-                    role="status"
-                    className={`text-xs ${newAccFeedback.ok ? 'text-emerald-700' : 'text-red-700'}`}
-                  >
-                    {newAccFeedback.text}
-                  </p>
-                )}
-
-                {extraAccounts.length > 0 ? (
-                  <div className="overflow-x-auto border border-slate-200 rounded-md">
-                    <table className="w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                          <th className="py-2.5 px-3">Role</th>
-                          <th className="py-2.5 px-3">Full Name</th>
-                          <th className="py-2.5 px-3">Login ID</th>
-                          <th className="py-2.5 px-3">Recovery Gmail</th>
-                          <th className="py-2.5 px-3">Assigned Counter</th>
-                          <th className="py-2.5 px-3">New Password (Optional)</th>
-                          <th className="py-2.5 px-3 text-right">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-200">
-                        {extraAccounts.map((acc) => {
-                          const draft = accDrafts[acc.accountId] || {
-                            role: acc.role,
-                            displayName: acc.displayName,
-                            loginId: acc.loginId,
-                            recoveryEmail: acc.recoveryEmail || '',
-                            assignedCounterId: acc.assignedCounterId || '',
-                            password: '',
-                          };
-                          const canHaveEmail = PASSWORD_RESET_ROLES.includes(draft.role);
-                          const fb = accFeedback[acc.accountId];
-                          const isBusy = accBusyId === acc.accountId;
-                          return (
-                            <tr key={acc.accountId} className="align-top">
-                              <td className="py-2.5 px-3">
-                                <select
-                                  aria-label={`Role for ${acc.loginId}`}
-                                  value={draft.role}
-                                  onChange={(e) => {
-                                    const nextRole = e.target.value as UserRole;
-                                    setAccDrafts((prev) => ({
-                                      ...prev,
-                                      [acc.accountId]: {
-                                        ...draft,
-                                        role: nextRole,
-                                        recoveryEmail: PASSWORD_RESET_ROLES.includes(nextRole)
-                                          ? draft.recoveryEmail
-                                          : '',
-                                      },
-                                    }));
-                                  }}
-                                  className="px-2 py-1.5 border border-slate-300 rounded text-xs bg-white"
+                              {fb && (
+                                <p
+                                  className={`mt-1 text-xs ${
+                                    fb.ok ? 'text-emerald-700' : 'text-red-700'
+                                  }`}
                                 >
-                                  {rolesList.map((r) => (
-                                    <option key={r} value={r}>
-                                      {r}
-                                    </option>
-                                  ))}
-                                </select>
+                                  {fb.text}
+                                </p>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <select
+                                aria-label={`Role for ${u.email}`}
+                                disabled={isSelf}
+                                value={draft.role}
+                                onChange={(e) =>
+                                  setUserDrafts((prev) => ({
+                                    ...prev,
+                                    [u.uid]: { ...draft, role: e.target.value as UserRole },
+                                  }))
+                                }
+                                className="px-2 py-1.5 border border-slate-300 rounded text-xs bg-white disabled:bg-slate-100"
+                              >
+                                {rolesList.map((r) => (
+                                  <option key={r} value={r}>
+                                    {r}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <select
+                                aria-label={`Counter for ${u.email}`}
+                                value={draft.assignedCounterId}
+                                onChange={(e) =>
+                                  setUserDrafts((prev) => ({
+                                    ...prev,
+                                    [u.uid]: { ...draft, assignedCounterId: e.target.value },
+                                  }))
+                                }
+                                className="px-2 py-1.5 border border-slate-300 rounded text-xs bg-white"
+                              >
+                                <option value="">Any</option>
+                                {counters.map((c) => (
+                                  <option key={c.id} value={c.id}>
+                                    {c.code}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <label className="inline-flex items-center gap-1.5 py-1.5 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  disabled={isSelf}
+                                  checked={draft.isActive}
+                                  onChange={(e) =>
+                                    setUserDrafts((prev) => ({
+                                      ...prev,
+                                      [u.uid]: { ...draft, isActive: e.target.checked },
+                                    }))
+                                  }
+                                  className="rounded border-slate-300 text-emerald-700"
+                                />
+                                <span
+                                  className={
+                                    draft.isActive ? 'text-emerald-700 font-medium' : 'text-red-700'
+                                  }
+                                >
+                                  {draft.isActive ? 'Active' : 'Suspended'}
+                                </span>
+                              </label>
+                            </td>
+                            <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={async () => {
+                                    setRowBusyKey(u.uid);
+                                    try {
+                                      const res = await updateStaffUser({
+                                        targetUid: u.uid,
+                                        inviteId: u.inviteId,
+                                        email: u.email,
+                                        displayName: draft.displayName,
+                                        role: draft.role,
+                                        assignedCounterId: draft.assignedCounterId || undefined,
+                                        isActive: draft.isActive,
+                                      });
+                                      setRowFeedback((p) => ({
+                                        ...p,
+                                        [u.uid]: res.ok
+                                          ? { ok: true, text: 'Access updated.' }
+                                          : { ok: false, text: res.error || 'Update failed.' },
+                                      }));
+                                      if (res.ok) await loadDirectory();
+                                    } finally {
+                                      setRowBusyKey(null);
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#0A192F] text-white text-xs font-medium rounded hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+                                >
+                                  <Save className="w-3 h-3" />
+                                  Save
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  title="Send Firebase password reset email"
+                                  onClick={async () => {
+                                    setRowBusyKey(u.uid);
+                                    try {
+                                      const res = await sendPasswordReset(u.email);
+                                      setRowFeedback((p) => ({
+                                        ...p,
+                                        [u.uid]: res.ok
+                                          ? { ok: true, text: 'Firebase reset email sent.' }
+                                          : { ok: false, text: res.error || 'Reset failed.' },
+                                      }));
+                                    } finally {
+                                      setRowBusyKey(null);
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2 py-1.5 border border-slate-300 bg-white text-slate-700 text-xs font-medium rounded hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
+                                >
+                                  <Mail className="w-3 h-3" />
+                                  Reset PW
+                                </button>
+                                {!isSelf && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    aria-label={`Remove ${u.email}`}
+                                    onClick={async () => {
+                                      setRowBusyKey(u.uid);
+                                      try {
+                                        const res = await removeStaffUser({
+                                          targetUid: u.uid,
+                                          inviteId: u.inviteId,
+                                          email: u.email,
+                                        });
+                                        if (res.ok) await loadDirectory();
+                                      } finally {
+                                        setRowBusyKey(null);
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2 py-1.5 border border-red-200 bg-red-50 text-red-700 text-xs font-medium rounded hover:bg-red-100 disabled:opacity-50 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            {/* Pending Google Sign-In Allowlist */}
+            {directoryInvites.filter((inv) => !inv.linkedUid).length > 0 && (
+              <div className="space-y-2.5 pt-2 border-t border-slate-200">
+                <h3 className="text-sm font-semibold text-slate-900">
+                  Pending Google Sign-In Allowlist (
+                  {directoryInvites.filter((inv) => !inv.linkedUid).length})
+                </h3>
+                <p className="text-xs text-slate-600">
+                  These authorized emails will automatically receive their assigned role on their
+                  first Google Sign-In.
+                </p>
+                <div className="overflow-x-auto border border-slate-200 rounded-md">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                        <th className="py-2.5 px-3">Authorized Email</th>
+                        <th className="py-2.5 px-3">Full Name</th>
+                        <th className="py-2.5 px-3">Role</th>
+                        <th className="py-2.5 px-3">Counter</th>
+                        <th className="py-2.5 px-3">Status</th>
+                        <th className="py-2.5 px-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200">
+                      {directoryInvites
+                        .filter((inv) => !inv.linkedUid)
+                        .map((inv) => {
+                          const draft = inviteDrafts[inv.id] || {
+                            displayName: inv.displayName,
+                            role: inv.role,
+                            assignedCounterId: inv.assignedCounterId || '',
+                            isActive: inv.isActive,
+                          };
+                          const fb = rowFeedback[inv.id];
+                          const isBusy = rowBusyKey === inv.id;
+                          return (
+                            <tr key={inv.id} className="align-top">
+                              <td className="py-2.5 px-3 font-medium text-slate-900">
+                                {inv.email}
                               </td>
                               <td className="py-2.5 px-3">
                                 <input
                                   type="text"
-                                  aria-label={`Name for ${acc.loginId}`}
+                                  aria-label={`Name for ${inv.email}`}
                                   value={draft.displayName}
                                   onChange={(e) =>
-                                    setAccDrafts((prev) => ({
+                                    setInviteDrafts((prev) => ({
                                       ...prev,
-                                      [acc.accountId]: { ...draft, displayName: e.target.value },
+                                      [inv.id]: { ...draft, displayName: e.target.value },
                                     }))
                                   }
-                                  className="w-36 px-2 py-1.5 border border-slate-300 rounded text-xs"
-                                />
-                              </td>
-                              <td className="py-2.5 px-3">
-                                <input
-                                  type="text"
-                                  aria-label={`Login ID for ${acc.accountId}`}
-                                  value={draft.loginId}
-                                  onChange={(e) =>
-                                    setAccDrafts((prev) => ({
-                                      ...prev,
-                                      [acc.accountId]: { ...draft, loginId: e.target.value },
-                                    }))
-                                  }
-                                  className="w-32 px-2 py-1.5 border border-slate-300 rounded text-xs font-mono"
-                                />
-                              </td>
-                              <td className="py-2.5 px-3">
-                                {canHaveEmail ? (
-                                  <input
-                                    type="email"
-                                    aria-label={`Recovery Gmail for ${acc.loginId}`}
-                                    value={draft.recoveryEmail}
-                                    onChange={(e) =>
-                                      setAccDrafts((prev) => ({
-                                        ...prev,
-                                        [acc.accountId]: {
-                                          ...draft,
-                                          recoveryEmail: e.target.value,
-                                        },
-                                      }))
-                                    }
-                                    placeholder="admin@gmail.com"
-                                    className="w-40 px-2 py-1.5 border border-slate-300 rounded text-xs"
-                                  />
-                                ) : (
-                                  <span className="inline-block py-1.5 text-[11px] text-slate-400">
-                                    N/A (Event Manager)
-                                  </span>
-                                )}
-                              </td>
-                              <td className="py-2.5 px-3">
-                                <select
-                                  aria-label={`Counter for ${acc.loginId}`}
-                                  value={draft.assignedCounterId}
-                                  onChange={(e) =>
-                                    setAccDrafts((prev) => ({
-                                      ...prev,
-                                      [acc.accountId]: {
-                                        ...draft,
-                                        assignedCounterId: e.target.value,
-                                      },
-                                    }))
-                                  }
-                                  className="px-2 py-1.5 border border-slate-300 rounded text-xs bg-white"
-                                >
-                                  <option value="">Default Counter</option>
-                                  {counters.map((c) => (
-                                    <option key={c.id} value={c.id}>
-                                      {c.code}
-                                    </option>
-                                  ))}
-                                </select>
-                              </td>
-                              <td className="py-2.5 px-3">
-                                <input
-                                  type="password"
-                                  aria-label={`New password for ${acc.loginId}`}
-                                  value={draft.password}
-                                  onChange={(e) =>
-                                    setAccDrafts((prev) => ({
-                                      ...prev,
-                                      [acc.accountId]: { ...draft, password: e.target.value },
-                                    }))
-                                  }
-                                  placeholder="Leave blank to keep"
-                                  className="w-36 px-2 py-1.5 border border-slate-300 rounded text-xs"
+                                  className="w-40 px-2 py-1.5 border border-slate-300 rounded text-xs"
                                 />
                                 {fb && (
                                   <p
@@ -1558,62 +1136,115 @@ export const SettingsBlueprintView: React.FC = () => {
                                   </p>
                                 )}
                               </td>
+                              <td className="py-2.5 px-3">
+                                <select
+                                  aria-label={`Role for ${inv.email}`}
+                                  value={draft.role}
+                                  onChange={(e) =>
+                                    setInviteDrafts((prev) => ({
+                                      ...prev,
+                                      [inv.id]: { ...draft, role: e.target.value as UserRole },
+                                    }))
+                                  }
+                                  className="px-2 py-1.5 border border-slate-300 rounded text-xs bg-white"
+                                >
+                                  {rolesList.map((r) => (
+                                    <option key={r} value={r}>
+                                      {r}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <select
+                                  aria-label={`Counter for ${inv.email}`}
+                                  value={draft.assignedCounterId}
+                                  onChange={(e) =>
+                                    setInviteDrafts((prev) => ({
+                                      ...prev,
+                                      [inv.id]: { ...draft, assignedCounterId: e.target.value },
+                                    }))
+                                  }
+                                  className="px-2 py-1.5 border border-slate-300 rounded text-xs bg-white"
+                                >
+                                  <option value="">Any</option>
+                                  {counters.map((c) => (
+                                    <option key={c.id} value={c.id}>
+                                      {c.code}
+                                    </option>
+                                  ))}
+                                </select>
+                              </td>
+                              <td className="py-2.5 px-3">
+                                <label className="inline-flex items-center gap-1.5 py-1.5 cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={draft.isActive}
+                                    onChange={(e) =>
+                                      setInviteDrafts((prev) => ({
+                                        ...prev,
+                                        [inv.id]: { ...draft, isActive: e.target.checked },
+                                      }))
+                                    }
+                                    className="rounded border-slate-300 text-emerald-700"
+                                  />
+                                  <span
+                                    className={
+                                      draft.isActive
+                                        ? 'text-emerald-700 font-medium'
+                                        : 'text-red-700'
+                                    }
+                                  >
+                                    {draft.isActive ? 'Active' : 'Suspended'}
+                                  </span>
+                                </label>
+                              </td>
                               <td className="py-2.5 px-3 text-right whitespace-nowrap">
                                 <div className="inline-flex items-center gap-1.5">
                                   <button
                                     type="button"
                                     disabled={isBusy}
                                     onClick={async () => {
-                                      setAccBusyId(acc.accountId);
+                                      setRowBusyKey(inv.id);
                                       try {
-                                        const res = await updateOperatorAccount({
-                                          accountId: acc.accountId,
-                                          role: draft.role,
+                                        const res = await updateStaffUser({
+                                          inviteId: inv.id,
+                                          email: inv.email,
                                           displayName: draft.displayName,
-                                          loginId: draft.loginId,
-                                          password: draft.password || undefined,
-                                          ...(canHaveEmail
-                                            ? { recoveryEmail: draft.recoveryEmail.trim() }
-                                            : {}),
+                                          role: draft.role,
                                           assignedCounterId: draft.assignedCounterId || undefined,
+                                          isActive: draft.isActive,
                                         });
-                                        if (!res.ok || !res.account) {
-                                          setAccFeedback((p) => ({
-                                            ...p,
-                                            [acc.accountId]: {
-                                              ok: false,
-                                              text: res.error || 'Update failed.',
-                                            },
-                                          }));
-                                          return;
-                                        }
-                                        setAccFeedback((p) => ({
+                                        setRowFeedback((p) => ({
                                           ...p,
-                                          [acc.accountId]: { ok: true, text: 'Updated.' },
+                                          [inv.id]: res.ok
+                                            ? { ok: true, text: 'Allowlist updated.' }
+                                            : { ok: false, text: res.error || 'Update failed.' },
                                         }));
-                                        await loadCredentials();
+                                        if (res.ok) await loadDirectory();
                                       } finally {
-                                        setAccBusyId(null);
+                                        setRowBusyKey(null);
                                       }
                                     }}
                                     className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#0A192F] text-white text-xs font-medium rounded hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
                                   >
                                     <Save className="w-3 h-3" />
-                                    Update
+                                    Save
                                   </button>
                                   <button
                                     type="button"
                                     disabled={isBusy}
-                                    aria-label={`Delete account ${acc.loginId}`}
+                                    aria-label={`Remove invite ${inv.email}`}
                                     onClick={async () => {
-                                      setAccBusyId(acc.accountId);
+                                      setRowBusyKey(inv.id);
                                       try {
-                                        const res = await deleteOperatorAccount(acc.accountId);
-                                        if (res.ok) {
-                                          await loadCredentials();
-                                        }
+                                        const res = await removeStaffUser({
+                                          inviteId: inv.id,
+                                          email: inv.email,
+                                        });
+                                        if (res.ok) await loadDirectory();
                                       } finally {
-                                        setAccBusyId(null);
+                                        setRowBusyKey(null);
                                       }
                                     }}
                                     className="inline-flex items-center gap-1 px-2 py-1.5 border border-red-200 bg-red-50 text-red-700 text-xs font-medium rounded hover:bg-red-100 disabled:opacity-50 cursor-pointer"
@@ -1625,18 +1256,12 @@ export const SettingsBlueprintView: React.FC = () => {
                             </tr>
                           );
                         })}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : (
-                  <p className="text-xs text-slate-500">
-                    No additional accounts added yet. Use the form above to add multiple Super
-                    Admin, Admin, or Event Manager logins.
-                  </p>
-                )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
-            </div>
-          )}
+            )}
+          </div>
         </div>
       )}
 
@@ -1645,7 +1270,7 @@ export const SettingsBlueprintView: React.FC = () => {
           <div className="px-5 py-4 border-b border-slate-200 flex items-center gap-2">
             <Shield className="w-4 h-4 text-emerald-700" />
             <h2 className="text-base font-semibold text-slate-900">
-              Role-Based Access Control (Super Admin, Admin &amp; Event Manager)
+              Role-Based Access Control Matrix (All 7 Operational Roles)
             </h2>
           </div>
           <div className="overflow-x-auto">

@@ -20,10 +20,10 @@ import { getEffectiveEventName, loadBrandingCache } from './utils/eventBranding'
 import { canAccessPage, getDefaultPageForRole } from './utils/foodEngine';
 
 const AppShell: React.FC = () => {
-  const { currentUser, authLoading, activePage, pendingResetToken } = useFest();
+  const { currentUser, authLoading, activePage } = useFest();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  if (authLoading && !currentUser && !pendingResetToken) {
+  if (authLoading && !currentUser) {
     const cachedName = getEffectiveEventName(loadBrandingCache());
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
@@ -34,7 +34,7 @@ const AppShell: React.FC = () => {
     );
   }
 
-  if (!currentUser || pendingResetToken) {
+  if (!currentUser) {
     return (
       <>
         <LoginView />
