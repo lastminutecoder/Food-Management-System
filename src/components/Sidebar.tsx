@@ -48,7 +48,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'bulk-qr', label: 'Bulk QR Generator', icon: Grid2X2, section: 'Administration' },
   { id: 'reports', label: 'Reports', icon: FileBarChart, section: 'Administration' },
   { id: 'audit-log', label: 'Audit Log', icon: ShieldAlert, section: 'Administration' },
-  { id: 'settings', label: 'Settings & SQL', icon: Settings, section: 'Administration' },
+  { id: 'settings', label: 'System Settings', icon: Settings, section: 'Administration' },
 ];
 
 interface SidebarProps {

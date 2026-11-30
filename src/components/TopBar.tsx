@@ -22,7 +22,7 @@ const PAGE_TITLES: Record<AppPage, string> = {
   'bulk-qr': 'Bulk QR Generator',
   reports: 'Event Reports & Exports',
   'audit-log': 'Security Audit Log',
-  settings: 'Settings & System Blueprint',
+  settings: 'System Settings & Access Control',
 };
 
 interface TopBarProps {

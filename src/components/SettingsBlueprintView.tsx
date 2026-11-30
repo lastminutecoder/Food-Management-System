@@ -1,11 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Database,
   Shield,
   Save,
   RotateCcw,
-  Copy,
-  Check,
   KeyRound,
   Eye,
   EyeOff,
@@ -41,29 +38,6 @@ import { isFirestoreOfflinePersistenceEnabled } from '../lib/firebase';
 import { useOnlineStatus, usePwaSwStatus } from '../hooks/usePwaOffline';
 import { PWAInstallButton } from './PwaControls';
 
-const SQL_SNIPPET = `-- PostgreSQL 3NF Single-Use Token & Atomic Collection Trigger
-CREATE TABLE qr_tokens (
-    token_id        UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    token_number    VARCHAR(40) NOT NULL UNIQUE,
-    qr_code         VARCHAR(128) NOT NULL UNIQUE,
-    person_category VARCHAR(20) NOT NULL,
-    status          VARCHAR(20) NOT NULL DEFAULT 'Pending'
-                    CHECK (status IN ('Pending', 'Collected', 'Cancelled')),
-    collected_at    TIMESTAMPTZ
-);
-
-CREATE TABLE food_collection (
-    collection_id     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    token_id          UUID NOT NULL UNIQUE REFERENCES qr_tokens(token_id),
-    counter_id        INTEGER NOT NULL REFERENCES counters(counter_id),
-    operator_user_id  UUID NOT NULL REFERENCES users(user_id),
-    verification_mode VARCHAR(30) NOT NULL,
-    collected_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
--- Concurrent Lock Verification:
--- SELECT * FROM qr_tokens WHERE qr_code = $1 FOR UPDATE;`;
-
 export const SettingsBlueprintView: React.FC = () => {
   const {
     currentUser,
@@ -78,7 +52,7 @@ export const SettingsBlueprintView: React.FC = () => {
     sendPasswordReset,
   } = useFest();
 
-  const [activeTab, setActiveTab] = useState<'config' | 'credentials' | 'rbac' | 'blueprint'>(
+  const [activeTab, setActiveTab] = useState<'config' | 'credentials' | 'rbac'>(
     'config'
   );
 
@@ -96,7 +70,6 @@ export const SettingsBlueprintView: React.FC = () => {
   const [judgeAuto, setJudgeAuto] = useState(settings.allowJudgeAutoVerify);
   const [guestAuto, setGuestAuto] = useState(settings.allowGuestAutoVerify);
   const [savedNotice, setSavedNotice] = useState(false);
-  const [copiedSql, setCopiedSql] = useState(false);
 
   const isOnline = useOnlineStatus();
   const { offlineReady, swRegistered, needRefresh, triggerSwUpdate } = usePwaSwStatus();
@@ -271,23 +244,17 @@ export const SettingsBlueprintView: React.FC = () => {
     setTimeout(() => setSavedNotice(false), 3000);
   };
 
-  const handleCopySql = async () => {
-    await navigator.clipboard.writeText(SQL_SNIPPET);
-    setCopiedSql(true);
-    setTimeout(() => setCopiedSql(false), 2000);
-  };
-
   const rolesList: UserRole[] = ALL_USER_ROLES;
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
-          System Settings, RBAC &amp; PostgreSQL Blueprint
+          System Settings &amp; Access Control
         </h1>
         <p className="text-sm text-slate-600 mt-0.5">
-          Configure event quotas, duplicate protection rules, authorized Firebase user roles, and
-          inspect the PostgreSQL 3NF schema &amp; deployment blueprint.
+          Configure event branding, meal quotas, duplicate protection rules, and authorized user
+          roles.
         </p>
       </div>
 
@@ -323,15 +290,6 @@ export const SettingsBlueprintView: React.FC = () => {
           }`}
         >
           Role Access Matrix
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('blueprint')}
-          className={`px-3 py-1.5 text-xs font-medium rounded cursor-pointer whitespace-nowrap shrink-0 ${
-            activeTab === 'blueprint' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600'
-          }`}
-        >
-          PostgreSQL &amp; Architecture
         </button>
       </div>
 
@@ -1306,78 +1264,6 @@ export const SettingsBlueprintView: React.FC = () => {
                 })}
               </tbody>
             </table>
-          </div>
-        </div>
-      )}
-
-      {activeTab === 'blueprint' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Database className="w-4 h-4 text-[#0A192F]" />
-                <h2 className="text-base font-semibold text-slate-900">
-                  PostgreSQL 3NF DDL &amp; Locking Blueprint
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => void handleCopySql()}
-                className="inline-flex items-center gap-1 px-2.5 py-1 border border-slate-300 rounded text-xs font-medium text-slate-700 hover:bg-slate-50 cursor-pointer whitespace-nowrap"
-              >
-                {copiedSql ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-700" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5" />
-                )}
-                {copiedSql ? 'Copied' : 'Copy SQL'}
-              </button>
-            </div>
-            <pre className="bg-slate-950 text-slate-100 p-4 rounded-md text-xs font-mono overflow-x-auto leading-relaxed">
-              {SQL_SNIPPET}
-            </pre>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Full normalized DDL, analytical views, triggers, stored procedures, Docker Compose,
-              Nginx rate-limiting configuration, and SRS diagrams are included in{' '}
-              <code className="font-mono text-slate-900">/database/</code>,{' '}
-              <code className="font-mono text-slate-900">/docker/</code>, and{' '}
-              <code className="font-mono text-slate-900">/docs/</code>.
-            </p>
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-            <h2 className="text-base font-semibold text-slate-900">
-              System Architecture &amp; Security Controls
-            </h2>
-            <div className="space-y-3 text-xs text-slate-700 leading-relaxed">
-              <div className="p-3 bg-slate-50 border border-slate-200 rounded">
-                <p className="font-semibold text-slate-900">1. Atomic Concurrency Lock</p>
-                <p className="mt-1">
-                  Every QR scan executes inside a database transaction (
-                  <code className="font-mono">runTransaction</code> in Firestore /{' '}
-                  <code className="font-mono">SELECT ... FOR UPDATE</code> in PostgreSQL) verifying{' '}
-                  <code className="font-mono">status === &apos;Pending&apos;</code> before committing{' '}
-                  <code className="font-mono">Collected</code>.
-                </p>
-              </div>
-              <div className="p-3 bg-slate-50 border border-slate-200 rounded">
-                <p className="font-semibold text-slate-900">2. Hardened Security Rules</p>
-                <p className="mt-1">
-                  Strict schema validation, terminal state locking, PII isolation on{' '}
-                  <code className="font-mono">/users</code>, and immutable append-only{' '}
-                  <code className="font-mono">/auditLogs</code> and{' '}
-                  <code className="font-mono">/collections</code>.
-                </p>
-              </div>
-              <div className="p-3 bg-slate-50 border border-slate-200 rounded">
-                <p className="font-semibold text-slate-900">3. Ubuntu + Docker + Nginx Stack</p>
-                <p className="mt-1">
-                  Nginx TLS reverse proxy with 30 req/s burst rate limiting on scan endpoints,
-                  CSP/XSS headers, and hourly compressed <code className="font-mono">pg_dump</code>{' '}
-                  backups.
-                </p>
-              </div>
-            </div>
           </div>
         </div>
       )}
