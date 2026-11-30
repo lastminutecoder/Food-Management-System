@@ -1,4 +1,4 @@
-import { deleteApp, initializeApp } from 'firebase/app';
+import { deleteApp, initializeApp, type FirebaseOptions } from 'firebase/app';
 import {
   createUserWithEmailAndPassword,
   getAuth,
@@ -8,34 +8,107 @@ import {
 import {
   doc,
   Firestore,
+  type FirestoreSettings,
   getDocFromServer,
   getFirestore,
   initializeFirestore,
   memoryLocalCache,
+  persistentLocalCache,
+  persistentMultipleTabManager,
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import appletConfig from '../../firebase-applet-config.json';
+
+interface AppletFirebaseConfig {
+  apiKey?: string;
+  authDomain?: string;
+  projectId?: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+  appId?: string;
+  measurementId?: string;
+  firestoreDatabaseId?: string;
+}
+
+const rawAppletConfig = appletConfig as AppletFirebaseConfig;
+
+function cleanValue(envValue: unknown, fallbackValue?: string): string {
+  if (typeof envValue === 'string' && envValue.trim().length > 0) {
+    return envValue.trim();
+  }
+  return typeof fallbackValue === 'string' ? fallbackValue.trim() : '';
+}
+
+const env = import.meta.env;
+const measurementId = cleanValue(
+  env.VITE_FIREBASE_MEASUREMENT_ID,
+  rawAppletConfig.measurementId
+);
+
+export const firebaseConfig: FirebaseOptions = {
+  apiKey: cleanValue(env.VITE_FIREBASE_API_KEY, rawAppletConfig.apiKey),
+  authDomain: cleanValue(env.VITE_FIREBASE_AUTH_DOMAIN, rawAppletConfig.authDomain),
+  projectId: cleanValue(env.VITE_FIREBASE_PROJECT_ID, rawAppletConfig.projectId),
+  storageBucket: cleanValue(
+    env.VITE_FIREBASE_STORAGE_BUCKET,
+    rawAppletConfig.storageBucket
+  ),
+  messagingSenderId: cleanValue(
+    env.VITE_FIREBASE_MESSAGING_SENDER_ID,
+    rawAppletConfig.messagingSenderId
+  ),
+  appId: cleanValue(env.VITE_FIREBASE_APP_ID, rawAppletConfig.appId),
+  ...(measurementId ? { measurementId } : {}),
+};
 
 const app = initializeApp(firebaseConfig);
 
-let firestoreInstance: Firestore;
-const offlinePersistenceEnabled = false;
-
-const rawDatabaseId = (
-  firebaseConfig as { firestoreDatabaseId?: string }
-).firestoreDatabaseId?.trim();
+const rawDatabaseId = cleanValue(
+  env.VITE_FIREBASE_FIRESTORE_DATABASE_ID ?? env.VITE_FIREBASE_DATABASE_ID,
+  rawAppletConfig.firestoreDatabaseId
+);
 const databaseId =
   rawDatabaseId && rawDatabaseId !== '(default)' ? rawDatabaseId : undefined;
 
-const firestoreCacheSettings = {
-  localCache: memoryLocalCache(),
-};
+function createFirestoreInstance(settings: FirestoreSettings): Firestore {
+  return databaseId
+    ? initializeFirestore(app, settings, databaseId)
+    : initializeFirestore(app, settings);
+}
 
-try {
-  firestoreInstance = databaseId
-    ? initializeFirestore(app, firestoreCacheSettings, databaseId)
-    : initializeFirestore(app, firestoreCacheSettings);
-} catch {
-  firestoreInstance = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
+let firestoreInstance: Firestore;
+let offlinePersistenceEnabled = false;
+
+const supportsIndexedDb =
+  typeof window !== 'undefined' && typeof indexedDB !== 'undefined';
+
+if (supportsIndexedDb) {
+  try {
+    firestoreInstance = createFirestoreInstance({
+      experimentalForceLongPolling: true,
+      localCache: persistentLocalCache({
+        tabManager: persistentMultipleTabManager(),
+      }),
+    });
+    offlinePersistenceEnabled = true;
+  } catch {
+    try {
+      firestoreInstance = createFirestoreInstance({
+        experimentalForceLongPolling: true,
+        localCache: memoryLocalCache(),
+      });
+    } catch {
+      firestoreInstance = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
+    }
+  }
+} else {
+  try {
+    firestoreInstance = createFirestoreInstance({
+      experimentalForceLongPolling: true,
+      localCache: memoryLocalCache(),
+    });
+  } catch {
+    firestoreInstance = databaseId ? getFirestore(app, databaseId) : getFirestore(app);
+  }
 }
 
 export const db = firestoreInstance;
